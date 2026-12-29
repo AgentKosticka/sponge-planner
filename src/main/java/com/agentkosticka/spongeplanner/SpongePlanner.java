@@ -77,7 +77,7 @@ public final class SpongePlanner implements ClientModInitializer {
     }
 
     static boolean active(Minecraft mc) {
-        return SETTINGS.enabled && mc.level != null && mc.player != null && mc.player.isAlive()
+        return SETTINGS.enabled && SETTINGS.opacity>0 && mc.level != null && mc.player != null && mc.player.isAlive()
                 && mc.player.mayBuild() && !mc.player.isSpectator() && mc.gui.screen() == null
                 && mc.getCameraEntity() == mc.player && hand(mc) != null;
     }

@@ -95,7 +95,7 @@ final class AreaPlanner {
                 return true;
             }
             selected.guide=null;
-            if (selected.eye != null || selected.capture != null || selected.pending!=null) invalidate();
+            if (selected.eye != null || selected.capture != null || selected.pending!=null || selected.display!=null) invalidate();
             return false;
         }
         if (selected.guide!=null) { selected.guide=null; invalidate(); }
