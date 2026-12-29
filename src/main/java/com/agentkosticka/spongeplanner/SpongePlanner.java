@@ -51,7 +51,9 @@ public final class SpongePlanner implements ClientModInitializer {
 
     private static InteractionHand hand(Minecraft mc) {
         if (mc.player.getMainHandItem().is(Items.SPONGE)) return InteractionHand.MAIN_HAND;
-        if (mc.player.getOffhandItem().is(Items.SPONGE)) return InteractionHand.OFF_HAND;
+        // A bucket in the main hand would pour, not place the offhand sponge.
+        if (!mc.player.getMainHandItem().is(Items.WATER_BUCKET) && mc.player.getOffhandItem().is(Items.SPONGE))
+            return InteractionHand.OFF_HAND;
         return null;
     }
 

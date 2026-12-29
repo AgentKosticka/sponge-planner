@@ -31,7 +31,7 @@ import java.util.Map;
 public final class GameProbe implements ClientModInitializer {
     static int marks, waterMarks, observedAlpha;
     boolean started;
-    int tick, hidden;
+    int tick, hidden, handPhase;
     volatile BlockPos focus;
     volatile Throwable error;
     volatile boolean checked;
@@ -89,6 +89,7 @@ public final class GameProbe implements ClientModInitializer {
                         level.setBlockAndUpdate(floor.above(), Blocks.WATER.defaultBlockState());
                     }
                     sp.getInventory().setItem(0, new ItemStack(Items.SPONGE, 1));
+                    sp.getInventory().setItem(net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND, new ItemStack(Items.WATER_BUCKET));
                     sp.inventoryMenu.broadcastChanges();
                     focus = a;
                 } catch (Throwable t) { error = t; }
@@ -110,14 +111,36 @@ public final class GameProbe implements ClientModInitializer {
                     var p = server.getPlayerList().getPlayer(id);
                     require(p.level().getFluidState(focus.above()).is(FluidTags.WATER), "preview changed real pool");
                     require(p.getMainHandItem().is(Items.SPONGE), "preview consumed the held sponge");
-                    p.getInventory().setItem(0, ItemStack.EMPTY);
+                    p.getInventory().setItem(0, new ItemStack(Items.WATER_BUCKET));
+                    p.getInventory().setItem(net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND, new ItemStack(Items.SPONGE));
                     p.inventoryMenu.broadcastChanges();
                     checked = true;
                 } catch (Throwable t) { error = t; }
             });
         }
-        if (hidden > 0 && tick > hidden + 15 && mc.player.getMainHandItem().isEmpty() && checked) {
-            require(SpongePlanner.current() == null, "overlay survived putting the sponge away");
+        if (hidden > 0 && tick > hidden + 8 && checked && handPhase == 0 && mc.player.getMainHandItem().is(Items.WATER_BUCKET)) {
+            require(SpongePlanner.current() == null, "offhand sponge obscured the main-hand bucket preview");
+            handPhase = 1;
+            var id = mc.player.getUUID();
+            server.execute(() -> {
+                var p = server.getPlayerList().getPlayer(id);
+                p.getInventory().setItem(0, ItemStack.EMPTY);
+                p.inventoryMenu.broadcastChanges();
+            });
+        }
+        if (handPhase == 1 && mc.player.getMainHandItem().isEmpty() && result != null && !result.absorbed().isEmpty()) {
+            require(mc.player.getOffhandItem().is(Items.SPONGE), "offhand setup changed");
+            handPhase = 2;
+            var id = mc.player.getUUID();
+            server.execute(() -> {
+                var p = server.getPlayerList().getPlayer(id);
+                p.getInventory().setItem(net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND, ItemStack.EMPTY);
+                p.inventoryMenu.broadcastChanges();
+            });
+        }
+        if (handPhase == 2 && mc.player.getOffhandItem().isEmpty() && result == null) {
+            handPhase = 3;
+            System.out.println("SPONGE HANDS PASS: main hand wins with both tools, offhand alone works, putting it away clears the preview");
             System.out.println("SPONGE PROBE PASS: vanilla cell parity, Cloth menu, real preview, unchanged pool and empty-hand cleanup");
             mc.stop();
         }

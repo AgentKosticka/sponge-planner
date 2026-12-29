@@ -1,10 +1,10 @@
 # Sponge Planner
 
-Hold a dry sponge and aim at a block near water. Yellow marks the suggested sponge position. Blue cells show water it should absorb; orange cells have water left above or beside them that could flow back. The mod never places the sponge.
+Hold a dry sponge and aim at a block near water. Yellow marks the suggested sponge position. Blue cells show water it should absorb; orange cells have water left above or beside them that could flow back. The mod never places the sponge. Either hand works; if you hold both a water bucket and a sponge, put the tool you want to preview in your main hand.
 
 By default the planner compares the aimed placement with up to eight nearby sight lines within your normal reach. It prefers the placement with the most absorbed cells that have no refill edge. For equal scores it prefers the larger drain, then a full view; otherwise the aimed placement wins a tie. For the exact block under your crosshair, switch off **Compare nearby placements**.
 
-Install the JAR on the client with Minecraft Java 26.4.1, Fabric Loader 0.20.1 or later, and Fabric API. No server mod is needed. Add Mod Menu and Cloth Config to change the preview under **Mods → Sponge Planner → Configure**. Both the settings screen and Minecraft's Controls menu have a toggle key; it starts unbound.
+Install the JAR on the client with Minecraft Java 26.4.1, [Fabric Loader](https://fabricmc.net/use/installer/) 0.20.1 or later, and [Fabric API](https://modrinth.com/mod/fabric-api). No server mod is needed. Add [Mod Menu](https://modrinth.com/mod/modmenu) and [Cloth Config](https://modrinth.com/mod/cloth-config) to change the preview under **Mods → Sponge Planner → Configure**. Both the settings screen and Minecraft's Controls menu have a toggle key; it starts unbound.
 
 ## What the counts mean
 
