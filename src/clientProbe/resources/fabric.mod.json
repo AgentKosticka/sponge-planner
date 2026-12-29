@@ -1,0 +1,18 @@
+{
+  "schemaVersion": 1,
+  "id": "sponge-planner-probe",
+  "version": "1.0",
+  "name": "Sponge Planner test fixtures",
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.agentkosticka.spongeplanner.GameProbe"
+    ]
+  },
+  "mixins": [
+    "sponge_planner_probe.mixins.json"
+  ],
+  "depends": {
+    "sponge-planner": "*"
+  }
+}

@@ -1,0 +1,19 @@
+{
+  "key.category.sponge-planner.main": "Sponge Planner",
+  "key.sponge-planner.toggle": "Toggle sponge preview",
+  "sponge-planner.title": "Sponge Planner",
+  "sponge-planner.on": "Sponge preview on",
+  "sponge-planner.off": "Sponge preview off",
+  "sponge-planner.general": "General",
+  "sponge-planner.overlay": "Overlay",
+  "sponge-planner.enabled": "Show preview while holding a dry sponge",
+  "sponge-planner.compare": "Compare nearby placements",
+  "sponge-planner.compare.tip": "Check the face under the crosshair and up to eight nearby rays. Turn this off to preview only the aimed placement.",
+  "sponge-planner.water": "Drained water (blue)",
+  "sponge-planner.edges": "Possible refill edges (orange)",
+  "sponge-planner.edges.tip": "Marks drained cells with water left above or beside them. It does not predict every later fluid tick.",
+  "sponge-planner.label": "Show block counts",
+  "sponge-planner.opacity": "Preview opacity",
+  "sponge-planner.counts": "%s drained · %s refill edges",
+  "sponge-planner.partial": " · partial view"
+}

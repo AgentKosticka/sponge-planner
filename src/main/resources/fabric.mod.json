@@ -1,0 +1,36 @@
+{
+  "schemaVersion": 1,
+  "id": "sponge-planner",
+  "version": "${version}",
+  "name": "Sponge Planner",
+  "description": "Compare dry sponge placements before draining a room.",
+  "authors": [
+    "Agent Kosticka"
+  ],
+  "contact": {
+    "sources": "https://github.com/AgentKosticka/sponge-planner",
+    "issues": "https://github.com/AgentKosticka/sponge-planner/issues"
+  },
+  "environment": "client",
+  "entrypoints": {
+    "client": [
+      "com.agentkosticka.spongeplanner.SpongePlanner"
+    ],
+    "modmenu": [
+      "com.agentkosticka.spongeplanner.Menu"
+    ]
+  },
+  "mixins": [
+    "sponge_planner.mixins.json"
+  ],
+  "depends": {
+    "fabricloader": ">=0.20.1",
+    "minecraft": "${minecraft}",
+    "java": ">=${javaVersion}",
+    "fabric-api": "*"
+  },
+  "suggests": {
+    "modmenu": "*",
+    "cloth-config": "*"
+  }
+}

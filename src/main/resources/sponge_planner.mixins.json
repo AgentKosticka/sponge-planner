@@ -1,0 +1,11 @@
+{
+  "required": true,
+  "package": "com.agentkosticka.spongeplanner.mixin",
+  "compatibilityLevel": "JAVA_25",
+  "client": [
+    "PreviewRenderer"
+  ],
+  "injectors": {
+    "defaultRequire": 1
+  }
+}

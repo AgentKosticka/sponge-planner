@@ -1,0 +1,19 @@
+# Sponge Planner
+
+Hold a dry sponge and aim at a block near water. Yellow marks the suggested sponge position. Blue cells show water it should absorb; orange cells have water left above or beside them that could flow back. The mod never places the sponge.
+
+By default the planner compares the aimed placement with up to eight nearby sight lines within your normal reach. It prefers the placement with the most absorbed cells that have no refill edge. When two placements tie, the aimed one wins. For the exact block under your crosshair, switch off **Compare nearby placements**.
+
+Install the JAR on the client with Minecraft Java 26.4.1, Fabric Loader 0.20.1 or later, and Fabric API. No server mod is needed. Add Mod Menu and Cloth Config to change the preview under **Mods → Sponge Planner → Configure**. Both the settings screen and Minecraft's Controls menu have a toggle key; it starts unbound.
+
+## What the counts mean
+
+A dry sponge takes up to 64 connected water cells within six face-to-face steps. The placement cell itself does not count: the sponge replaces it. The estimate includes flowing water, vanilla waterlogged blocks, bubble columns, kelp and seagrass.
+
+**Partial view** means a wall, an unloaded area or an unsupported pickup block kept the planner from checking the whole result. Hidden cells aren't included. Near the 64-cell limit, unseen water can also change *which* visible cells the game drains. The preview doesn't use server data.
+
+Orange marks an exposed edge, not every cell that will eventually refill. Later fluid ticks, source creation, waterlogged-block face shapes, plants breaking their neighbors and servers with different rules can change what stays dry. The ranking compares the placements sampled near your aim; it does not search the whole monument.
+
+## Build
+
+Use JDK 25 and `./gradlew build` (`gradlew.bat build` on Windows). The installable file is `build/libs/sponge-planner-0.1.0+26.4.1.jar`. Game and mod dependency pins are in `versions.csv`.
