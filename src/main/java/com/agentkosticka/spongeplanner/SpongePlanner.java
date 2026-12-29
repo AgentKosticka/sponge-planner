@@ -36,7 +36,7 @@ import java.util.List;
 public final class SpongePlanner implements ClientModInitializer {
     static final Path FILE = FabricLoader.getInstance().getConfigDir().resolve("sponge-planner.json");
     static final PreviewSettings SETTINGS = PreviewSettings.load(FILE);
-    static KeyMapping toggle;
+    static KeyMapping toggle, areaKey;
     private static Session session;
     private static SpongeSearch.Plan display;
     private static long tick;
@@ -47,6 +47,7 @@ public final class SpongePlanner implements ClientModInitializer {
     public void onInitializeClient() {
         var group = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("sponge-planner", "main"));
         toggle = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.sponge-planner.toggle", InputConstants.UNKNOWN.getValue(), group));
+        areaKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.sponge-planner.area", InputConstants.KEY_J, group));
         ClientTickEvents.END_CLIENT_TICK.register(SpongePlanner::update);
         HudElementRegistry.attachElementAfter(VanillaHudElements.CROSSHAIR,
                 Identifier.fromNamespaceAndPath("sponge-planner", "forecast"), Overlay::hud);
@@ -89,6 +90,7 @@ public final class SpongePlanner implements ClientModInitializer {
             SETTINGS.save(FILE);
             mc.player.sendSystemMessage(text(SETTINGS.enabled ? "on" : "off"));
         }
+        if (AreaPlanner.update(mc)) { invalidate(); return; }
         if (!active(mc) || !(mc.hitResult instanceof BlockHitResult hit) || hit.getType() != HitResult.Type.BLOCK) {
             invalidate();
             return;
@@ -102,7 +104,7 @@ public final class SpongePlanner implements ClientModInitializer {
         }
         boolean changed = session == null || !session.matches(mc, hit, eye, forward);
         if (changed || session.done && tick - session.finished >= 6) {
-            var aimed = placement(mc, hit);
+            var aimed = placement(mc, hit, true);
             var candidates = candidates(mc, hit, aimed, eye, forward, reach);
             if (candidates.isEmpty()) { invalidate(); return; }
             if (changed || display != null && !candidates.contains(display.placement())) display = null;
@@ -131,7 +133,7 @@ public final class SpongePlanner implements ClientModInitializer {
                 if (!VisibleWater.loaded(mc.level, eye, end)) continue;
                 var neighbor = mc.level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mc.player));
                 if (neighbor.getType() == HitResult.Type.BLOCK) {
-                    var spot = placement(mc, neighbor);
+                    var spot = placement(mc, neighbor, true);
                     if (spot != null) found.add(spot);
                 }
             }
@@ -139,13 +141,13 @@ public final class SpongePlanner implements ClientModInitializer {
         return new ArrayList<>(found);
     }
 
-    private static BlockPos placement(Minecraft mc, BlockHitResult hit) {
+    static BlockPos placement(Minecraft mc, BlockHitResult hit, boolean requireReach) {
         var hand = hand(mc);
-        if (!mc.level.hasChunkAt(hit.getBlockPos()) || !mc.level.hasChunkAt(hit.getBlockPos().relative(hit.getDirection()))) return null;
+        if (hand == null || !mc.level.hasChunkAt(hit.getBlockPos()) || !mc.level.hasChunkAt(hit.getBlockPos().relative(hit.getDirection()))) return null;
         var ctx = new BlockPlaceContext(mc.player, hand, mc.player.getItemInHand(hand), hit);
         var p = ctx.getClickedPos().immutable();
         if (mc.level.isOutsideBuildHeight(p) || !mc.level.getWorldBorder().isWithinBounds(p)
-                || !mc.player.isWithinBlockInteractionRange(p, 0) || !ctx.canPlace()
+                || requireReach && !mc.player.isWithinBlockInteractionRange(p, 0) || !ctx.canPlace()
                 || !mc.level.isUnobstructed(Blocks.SPONGE.defaultBlockState(), p, CollisionContext.placementContext(mc.player))) return null;
         return p;
     }

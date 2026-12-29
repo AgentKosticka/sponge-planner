@@ -36,6 +36,7 @@ public final class GameProbe implements ClientModInitializer {
     int freshScans;
     boolean restoring;
     volatile BlockState original;
+    final AreaGameProbe area = Boolean.getBoolean("sponge.areaProbe") ? new AreaGameProbe() : null;
     boolean started;
     int tick, hidden, handPhase, settledPasses;
     BlockPos winner;
@@ -60,7 +61,7 @@ public final class GameProbe implements ClientModInitializer {
             var menu = (AbstractConfigScreen) new Menu().getModConfigScreenFactory().create(parent);
             mc.gui.setScreen(menu);
             var categories = menu.getCategorizedEntries();
-            require(categories.size() == 2 && categories.containsKey(SpongePlanner.text("general"))
+            require(categories.size() == 3 && categories.containsKey(SpongePlanner.text("area.tab")) && categories.containsKey(SpongePlanner.text("general"))
                     && categories.containsKey(SpongePlanner.text("overlay")), "missing menu categories");
             var opacity = categories.get(SpongePlanner.text("overlay")).stream()
                     .filter(entry -> entry.getFieldName().equals(SpongePlanner.text("opacity"))).findFirst().orElseThrow();
@@ -78,6 +79,7 @@ public final class GameProbe implements ClientModInitializer {
         if (!started || mc.player == null || mc.level == null || mc.gui.screen() != null) return;
         var server = mc.getSingleplayerServer();
         require(server != null, "probe may run only in its own integrated world");
+        if (area != null) { area.update(mc); return; }
         tick++;
         if (tick == 30) {
             var id = mc.player.getUUID();

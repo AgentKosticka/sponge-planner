@@ -13,7 +13,8 @@ import java.nio.file.StandardCopyOption;
 final class PreviewSettings {
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
     boolean enabled = true, compare = true, showWater = true, showEdges = true, showLabel = true;
-    int opacity = 50;
+    boolean showBoundary = true, showRoute = true, showDivider = true;
+    int opacity = 50, areaRadius = 10;
 
     static PreviewSettings load(Path path) {
         if (Files.notExists(path)) return new PreviewSettings();
@@ -21,6 +22,7 @@ final class PreviewSettings {
             var result = JSON.fromJson(reader, PreviewSettings.class);
             if (result == null) return new PreviewSettings();
             result.opacity = Math.clamp(result.opacity, 0, 100);
+            result.areaRadius = Math.clamp(result.areaRadius,4,16);
             return result;
         } catch (IOException | JsonParseException e) {
             LoggerFactory.getLogger("sponge-planner").warn("Couldn't read Sponge Planner settings", e);

@@ -28,6 +28,18 @@ public final class Menu implements ModMenuApi {
                 var key = SpongePlanner.toggle;
                 general.addEntry(entries.startKeyCodeField(Component.translatable(key.getName()), InputConstants.getKey(key.saveString()))
                         .setDefaultValue(key.getDefaultKey()).setAllowModifiers(false).setKeySaveConsumer(key::setKey).build());
+                var area = builder.getOrCreateCategory(SpongePlanner.text("area.tab"));
+                var areaKey = SpongePlanner.areaKey;
+                area.addEntry(entries.startKeyCodeField(Component.translatable(areaKey.getName()), InputConstants.getKey(areaKey.saveString()))
+                        .setDefaultValue(areaKey.getDefaultKey()).setAllowModifiers(false).setKeySaveConsumer(areaKey::setKey).build());
+                area.addEntry(entries.startIntSlider(SpongePlanner.text("area.radius"),s.areaRadius,4,16)
+                        .setTooltip(SpongePlanner.text("area.radius.tip")).setDefaultValue(10).setSaveConsumer(v -> s.areaRadius=v).build());
+                area.addEntry(entries.startBooleanToggle(SpongePlanner.text("area.boundary"),s.showBoundary)
+                        .setDefaultValue(true).setSaveConsumer(v -> s.showBoundary=v).build());
+                area.addEntry(entries.startBooleanToggle(SpongePlanner.text("area.route"),s.showRoute)
+                        .setDefaultValue(true).setSaveConsumer(v -> s.showRoute=v).build());
+                area.addEntry(entries.startBooleanToggle(SpongePlanner.text("area.dividers"),s.showDivider)
+                        .setTooltip(SpongePlanner.text("area.dividers.tip")).setDefaultValue(true).setSaveConsumer(v -> s.showDivider=v).build());
                 var overlay = builder.getOrCreateCategory(SpongePlanner.text("overlay"));
                 overlay.addEntry(entries.startBooleanToggle(SpongePlanner.text("water"), s.showWater)
                         .setDefaultValue(true).setSaveConsumer(v -> s.showWater = v).build());
@@ -42,6 +54,7 @@ public final class Menu implements ModMenuApi {
                     Minecraft.getInstance().options.save();
                     s.save(SpongePlanner.FILE);
                     SpongePlanner.invalidate();
+                    AreaPlanner.clear();
                 }).build();
             };
         }

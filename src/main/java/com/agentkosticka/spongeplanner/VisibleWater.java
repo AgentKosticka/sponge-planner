@@ -24,7 +24,10 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
     private final Vec3 eye;
     private final Map<BlockPos, SpongeSearch.Cell> cache = new HashMap<>();
 
-    VisibleWater(ClientLevel level, LocalPlayer player, Vec3 eye) {
+    private final Map<BlockPos,Float> heights;
+    VisibleWater(ClientLevel level, LocalPlayer player, Vec3 eye) { this(level,player,eye,false); }
+    VisibleWater(ClientLevel level, LocalPlayer player, Vec3 eye, boolean collectHeights) {
+        this.heights = collectHeights ? new HashMap<>() : null;
         this.level = level;
         this.player = player;
         this.eye = eye;
@@ -34,9 +37,14 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
         return cache.computeIfAbsent(pos, p -> {
             if (level.isOutsideBuildHeight(p)) return SpongeSearch.Cell.DRY;
             if (!level.hasChunkAt(p) || !canSee(level, player, eye, p)) return SpongeSearch.Cell.UNKNOWN;
-            return classify(level.getBlockState(p));
+            var state = level.getBlockState(p);
+            var cell = classify(state);
+            if (heights != null && cell.absorbable()) heights.put(p,state.getFluidState().getOwnHeight());
+            return cell;
         });
     }
+
+    Map<BlockPos,Float> heights() { return heights; }
 
     static boolean canSee(ClientLevel level, LocalPlayer player, Vec3 eye, BlockPos p) {
         Vec3 end = Vec3.atCenterOf(p);

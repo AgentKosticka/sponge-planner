@@ -12,9 +12,11 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 public final class Overlay {
+    private static long introEnd;
     private Overlay() {}
 
     public static void extract(LevelExtractor extractor, Frustum frustum, Vec3 eye) {
+        if (AreaPlanner.selected()) { AreaOverlay.extract(extractor, frustum); return; }
         var p = SpongePlanner.current();
         var settings = SpongePlanner.SETTINGS;
         var mc = Minecraft.getInstance();
@@ -37,6 +39,7 @@ public final class Overlay {
     }
 
     static void hud(GuiGraphicsExtractor gui) {
+        if (AreaPlanner.selected()) { AreaOverlay.hud(gui); return; }
         var p = SpongePlanner.current();
         var settings = SpongePlanner.SETTINGS;
         var mc = Minecraft.getInstance();
@@ -61,6 +64,12 @@ public final class Overlay {
         }
         gui.centeredText(mc.font, SpongePlanner.text("counts", p.absorbed().size(), p.edges().size()),
                 x, y, color(0xffffef, alpha));
+        if (introEnd == 0) introEnd = System.nanoTime() + 8_000_000_000L;
+        if (!AreaPlanner.used && System.nanoTime() < introEnd && !SpongePlanner.areaKey.isUnbound()) {
+            var tip = SpongePlanner.text("area.prompt",SpongePlanner.areaKey.getTranslatedKeyMessage());
+            if (mc.font.width(tip) < gui.guiWidth()-8)
+                gui.centeredText(mc.font,tip,x,y+mc.font.lineHeight+2,color(0xb9cfc5,alpha));
+        }
     }
 
     static String aimKey(double right, double up) {
