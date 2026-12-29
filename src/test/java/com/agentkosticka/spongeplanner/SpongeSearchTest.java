@@ -45,11 +45,11 @@ final class SpongeSearchTest {
         assertEquals(List.of(O.east()), plan.absorbed()); assertTrue(plan.edges().isEmpty());
     }
 
-    @Test void fullPoolMatchesCapAndGameDirectionOrder() {
+    @Test void densePoolReentersBeforeTheSpongeTurnsWet() {
         var plan = run(O, p -> OPEN_WATER);
-        assertEquals(64, plan.absorbed().size());
+        assertEquals(118, plan.absorbed().size());
         assertEquals(List.of(O.below(), O.above(), O.north(), O.south(), O.west(), O.east()), plan.absorbed().subList(0, 6));
-        assertEquals(64, new HashSet<>(plan.absorbed()).size());
+        assertEquals(118, new HashSet<>(plan.absorbed()).size());
     }
 
     @Test void unknownIsNotAnInvisibleWaterDetector() {

@@ -35,7 +35,7 @@ public final class Overlay {
                 String label = SpongePlanner.text("counts", p.absorbed().size(), p.edges().size()).getString();
                 if (p.partial()) label += SpongePlanner.text("partial").getString();
                 Gizmos.billboardText(label, Vec3.atCenterOf(p.placement()).add(0, .8, 0),
-                        net.minecraft.gizmos.TextGizmo.Style.forColorAndCentered(color(0xffe6a3, Math.max(100, alpha))).withScale(.55f));
+                        net.minecraft.gizmos.TextGizmo.Style.forColorAndCentered(color(0xffe6a3, Math.max(100, alpha))).withScale(.20f));
             }
         }
     }

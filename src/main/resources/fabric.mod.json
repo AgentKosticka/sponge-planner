@@ -32,5 +32,6 @@
   "suggests": {
     "modmenu": "*",
     "cloth-config": "*"
-  }
+  },
+  "icon": "assets/sponge-planner/icon.png"
 }

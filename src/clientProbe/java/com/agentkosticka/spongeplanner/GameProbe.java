@@ -29,7 +29,7 @@ import java.util.Map;
 
 /** A separate mod, run only in a new disposable integrated world, never on a remote server. */
 public final class GameProbe implements ClientModInitializer {
-    static int marks, waterMarks;
+    static int marks, waterMarks, observedAlpha;
     boolean started;
     int tick, hidden;
     volatile BlockPos focus;
@@ -37,7 +37,7 @@ public final class GameProbe implements ClientModInitializer {
     volatile boolean checked;
 
     public static void mark(int color) {
-        if ((color & 0xffffff) == 0xffda63) marks++;
+        if ((color & 0xffffff) == 0xffda63) { marks++; observedAlpha = color >>> 24; }
         if ((color & 0xffffff) == 0x74c9f8 || (color & 0xffffff) == 0xf19150) waterMarks++;
     }
 
@@ -54,8 +54,11 @@ public final class GameProbe implements ClientModInitializer {
             var categories = menu.getCategorizedEntries();
             require(categories.size() == 2 && categories.containsKey(SpongePlanner.text("general"))
                     && categories.containsKey(SpongePlanner.text("overlay")), "missing menu categories");
+            var opacity = categories.get(SpongePlanner.text("overlay")).stream()
+                    .filter(entry -> entry.getFieldName().equals(SpongePlanner.text("opacity"))).findFirst().orElseThrow();
+            ((me.shedaniel.clothconfig2.gui.entries.IntegerSliderEntry)opacity).setValue(65);
             menu.saveAll(true);
-            require(PreviewSettings.load(SpongePlanner.FILE).compare, "settings persistence");
+            require(PreviewSettings.load(SpongePlanner.FILE).opacity == 65, "opacity slider did not persist");
             mc.gui.setScreen(parent);
             String name = "sponge-fixtures-" + System.currentTimeMillis();
             mc.createWorldOpenFlows().createFreshLevel(name, new LevelSettings(name, GameType.CREATIVE,
@@ -78,6 +81,7 @@ public final class GameProbe implements ClientModInitializer {
                     fixture(level, o.above(18), 0);
                     fixture(level, o.above(36), 1);
                     fixture(level, o.above(54), 2);
+                    fixture(level, o.above(72), 3);
                     var a = o.offset(0, -1, 3);
                     for (int x = -2; x <= 2; x++) for (int z = -1; z <= 1; z++) {
                         var floor = a.offset(x, 0, z);
@@ -97,6 +101,8 @@ public final class GameProbe implements ClientModInitializer {
         var result = SpongePlanner.current();
         if (hidden == 0 && result != null && !result.absorbed().isEmpty() && marks > 0 && waterMarks > 0) {
             hidden = tick;
+            require(observedAlpha == 65 * 255 / 100, "renderer ignored opacity from Cloth");
+            net.minecraft.client.Screenshot.grab(mc, false);
             System.out.printf("SPONGE RENDER PASS: %d water cells, %d placement and %d water draws%n", result.absorbed().size(), marks, waterMarks);
             var id = mc.player.getUUID();
             server.execute(() -> {
@@ -126,6 +132,10 @@ public final class GameProbe implements ClientModInitializer {
         } else if (type == 1) {
             for (int x = -4; x <= 4; x++) for (int y = -4; y <= 4; y++) for (int z = -4; z <= 4; z++)
                 if (x != 0 || y != 0 || z != 0) wet.put(o.offset(x,y,z), Blocks.WATER.defaultBlockState());
+        } else if (type == 3) {
+            wet.put(o.east(), Blocks.WATER.defaultBlockState());
+            for (int x = 2; x <= 7; x++) for (int y = -4; y <= 4; y++) for (int z = -4; z <= 4; z++)
+                wet.put(o.offset(x,y,z), Blocks.WATER.defaultBlockState());
         } else {
             wet.put(o.east(), Blocks.OAK_SLAB.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED, true));
             wet.put(o.east(2), Blocks.WATER.defaultBlockState().setValue(LiquidBlock.LEVEL, 4));
@@ -133,6 +143,7 @@ public final class GameProbe implements ClientModInitializer {
             for (var p : wet.keySet()) level.setBlock(p.below(), Blocks.STONE.defaultBlockState(), 2);
         }
         wet.forEach((p,s) -> level.setBlock(p,s,2));
+        require(wet.keySet().stream().allMatch(p -> level.getFluidState(p).is(FluidTags.WATER)), "fixture missing water before placement");
         var probe = new SpongeSearch(o, p -> VisibleWater.classify(level.getBlockState(p)));
         while (probe.result() == null) probe.advance(32);
         var predicted = new HashSet<>(probe.result().absorbed());
@@ -142,7 +153,7 @@ public final class GameProbe implements ClientModInitializer {
         for (var p : wet.keySet()) if (!level.getFluidState(p).is(FluidTags.WATER)) drained.add(p);
         require(level.getBlockState(o).is(Blocks.WET_SPONGE), "sponge did not absorb");
         require(predicted.equals(drained), "fixture " + type + " prediction " + predicted.size() + " vs actual " + drained.size());
-        require(drained.size() == (type == 0 ? 6 : type == 1 ? 64 : 3), "wrong fixture size");
+        require(drained.size() == (type == 0 ? 6 : type == 1 ? 112 : type == 3 ? 64 : 3), "wrong fixture size");
         System.out.printf("SPONGE VANILLA PASS: fixture %d, %d exact cell positions%n", type, drained.size());
     }
 }

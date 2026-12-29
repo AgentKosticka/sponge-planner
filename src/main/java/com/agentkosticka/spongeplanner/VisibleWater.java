@@ -58,6 +58,8 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
     static SpongeSearch.Cell classify(BlockState state) {
         var fluid = state.getFluidState();
         if (!fluid.is(FluidTags.WATER)) return SpongeSearch.Cell.DRY;
+        if (!net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).getNamespace().equals("minecraft"))
+            return SpongeSearch.Cell.UNKNOWN;
         if (state.getBlock() instanceof LiquidBlock || state.is(Blocks.BUBBLE_COLUMN))
             return fluid.isSource() || fluid.getAmount() > 1 ? SpongeSearch.Cell.OPEN_WATER : SpongeSearch.Cell.THIN_FLOW;
         if (state.is(Blocks.KELP) || state.is(Blocks.KELP_PLANT) || state.is(Blocks.SEAGRASS) || state.is(Blocks.TALL_SEAGRASS))
