@@ -14,6 +14,7 @@
   "sponge-planner.edges.tip": "Označí vysušené bloky, nad kterými nebo vedle kterých zůstane voda. Další šíření vody nepředpovídá.",
   "sponge-planner.label": "Ukázat počty bloků",
   "sponge-planner.opacity": "Krytí náhledu",
+  "sponge-planner.aim_here": "Zamiř sem · %s",
   "sponge-planner.counts": "K vysušení: %s · Možný přítok: %s",
   "sponge-planner.partial": " · část mimo dohled"
 }

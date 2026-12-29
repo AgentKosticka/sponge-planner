@@ -1,8 +1,8 @@
 # Sponge Planner
 
-Hold a dry sponge and aim at a block near water. Yellow marks the suggested sponge position. Blue cells show water it should absorb; orange cells have water left above or beside them that could flow back. The mod never places the sponge. Either hand works; if you hold both a water bucket and a sponge, put the tool you want to preview in your main hand.
+Hold a dry sponge and aim at a block near water. Yellow marks the suggested sponge position. Blue cells show water it should absorb; orange cells have water left above or beside them that could flow back. The mod never places the sponge. Use your main hand, or hold the sponge in your offhand with an empty main hand or an ordinary pickaxe.
 
-By default the planner compares the aimed placement with up to eight nearby sight lines within your normal reach. It prefers the placement with the most absorbed cells that have no refill edge. For equal scores it prefers the larger drain, then a full view; otherwise the aimed placement wins a tie. For the exact block under your crosshair, switch off **Compare nearby placements**.
+By default the planner compares the aimed placement with up to eight nearby sight lines within your normal reach. If a nearby placement scores better, move your crosshair to the yellow **Aim here** marker before placing the sponge. The ranking counts cells with no exposed refill edge and no unchecked feeder. For equal scores it prefers the larger drain, then a full view; otherwise the aimed placement wins a tie. For the exact block under your crosshair, switch off **Compare nearby placements**.
 
 Install the JAR on the client with Minecraft Java 26.4.1, [Fabric Loader](https://fabricmc.net/use/installer/) 0.20.1 or later, and [Fabric API](https://modrinth.com/mod/fabric-api). No server mod is needed. Add [Mod Menu](https://modrinth.com/mod/modmenu) and [Cloth Config](https://modrinth.com/mod/cloth-config) to change the preview under **Mods → Sponge Planner → Configure**. Both the settings screen and Minecraft's Controls menu have a toggle key; it starts unbound.
 
@@ -16,4 +16,4 @@ Orange marks an exposed edge, not every cell that will eventually refill. Later 
 
 ## Build
 
-Use JDK 25 and `./gradlew build` (`gradlew.bat build` on Windows). The installable file is `build/libs/sponge-planner-0.1.0+26.4.1.jar`. Game and mod dependency pins are in `versions.csv`.
+Use JDK 25 and `./gradlew build` (`gradlew.bat build` on Windows). The installable file is `build/libs/sponge-planner-0.1.1+26.4.1.jar`. Game and mod dependency pins are in `versions.csv`.

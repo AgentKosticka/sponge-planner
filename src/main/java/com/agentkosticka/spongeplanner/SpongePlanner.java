@@ -10,10 +10,14 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.component.DataComponents;
+import net.minecraft.tags.ItemTags;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.Item;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.Blocks;
@@ -48,13 +52,23 @@ public final class SpongePlanner implements ClientModInitializer {
 
     static void invalidate() { session = null; display = null; }
     static SpongeSearch.Plan current() { return display; }
+    static boolean suggestingNearby() {
+        return display != null && session != null && !display.placement().equals(session.aimed);
+    }
 
     private static InteractionHand hand(Minecraft mc) {
         if (mc.player.getMainHandItem().is(Items.SPONGE)) return InteractionHand.MAIN_HAND;
-        // A bucket in the main hand would pour, not place the offhand sponge.
-        if (!mc.player.getMainHandItem().is(Items.WATER_BUCKET) && mc.player.getOffhandItem().is(Items.SPONGE))
+        if (mc.player.getOffhandItem().is(Items.SPONGE) && passesMainHand(mc.player.getMainHandItem()))
             return InteractionHand.OFF_HAND;
         return null;
+    }
+
+    private static boolean passesMainHand(ItemStack held) {
+        // A stock pickaxe passes right-clicks. Item subclasses and use components may consume them.
+        return held.isEmpty() || held.is(ItemTags.PICKAXES) && held.getItem().getClass() == Item.class
+                && !held.has(DataComponents.BLOCK_TRANSFORMER) && !held.has(DataComponents.CONSUMABLE)
+                && !held.has(DataComponents.EQUIPPABLE) && !held.has(DataComponents.BLOCKS_ATTACKS)
+                && !held.has(DataComponents.KINETIC_WEAPON);
     }
 
     static boolean active(Minecraft mc) {
@@ -85,51 +99,56 @@ public final class SpongePlanner implements ClientModInitializer {
         boolean changed = session == null || !session.matches(mc, hit, eye, forward);
         if (changed || session.done && tick - session.finished >= 6) {
             if (changed) display = null;
-            var candidates = candidates(mc, hit, eye, forward, reach);
+            var aimed = placement(mc, hit);
+            var candidates = candidates(mc, hit, aimed, eye, forward, reach);
             if (candidates.isEmpty()) { invalidate(); return; }
             session = new Session(mc.level, hit.getBlockPos().immutable(), hit.getDirection(), eye, forward,
-                    candidates, new VisibleWater(mc.level, mc.player, eye));
+                    aimed, candidates, new VisibleWater(mc.level, mc.player, eye));
         }
         if (!session.done) {
             session.advance();
-            if (session.best != null) display = session.best;
+            // Do not replace last cycle's winner with the first candidate in a rescan.
+            if (session.done || display == null) display = session.best;
         }
     }
 
-    private static List<BlockPos> candidates(Minecraft mc, BlockHitResult aimed, Vec3 eye, Vec3 forward, double reach) {
+    private static List<BlockPos> candidates(Minecraft mc, BlockHitResult hit, BlockPos aimed, Vec3 eye, Vec3 forward, double reach) {
         var found = new LinkedHashSet<BlockPos>();
-        addCandidate(mc, aimed, found);
+        if (aimed != null) found.add(aimed);
         if (SETTINGS.compare) {
             Vec3 right = forward.cross(new Vec3(0, 1, 0));
             if (right.lengthSqr() < 1e-5) right = new Vec3(1, 0, 0);
             right = right.normalize();
             Vec3 up = right.cross(forward).normalize();
-            double d = Math.max(.75, Math.sqrt(eye.distanceToSqr(aimed.getLocation())));
+            double d = Math.max(.75, Math.sqrt(eye.distanceToSqr(hit.getLocation())));
             for (int[] offset : SAMPLES) {
                 Vec3 end = eye.add(forward.scale(d).add(right.scale(1.05 * offset[0])).add(up.scale(1.05 * offset[1]))
                         .normalize().scale(reach));
                 if (!VisibleWater.loaded(mc.level, eye, end)) continue;
-                var hit = mc.level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mc.player));
-                if (hit.getType() == HitResult.Type.BLOCK) addCandidate(mc, hit, found);
+                var neighbor = mc.level.clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, mc.player));
+                if (neighbor.getType() == HitResult.Type.BLOCK) {
+                    var spot = placement(mc, neighbor);
+                    if (spot != null) found.add(spot);
+                }
             }
         }
         return new ArrayList<>(found);
     }
 
-    private static void addCandidate(Minecraft mc, BlockHitResult hit, LinkedHashSet<BlockPos> found) {
+    private static BlockPos placement(Minecraft mc, BlockHitResult hit) {
         var hand = hand(mc);
-        if (!mc.level.hasChunkAt(hit.getBlockPos()) || !mc.level.hasChunkAt(hit.getBlockPos().relative(hit.getDirection()))) return;
+        if (!mc.level.hasChunkAt(hit.getBlockPos()) || !mc.level.hasChunkAt(hit.getBlockPos().relative(hit.getDirection()))) return null;
         var ctx = new BlockPlaceContext(mc.player, hand, mc.player.getItemInHand(hand), hit);
         var p = ctx.getClickedPos().immutable();
-        if (found.contains(p) || mc.level.isOutsideBuildHeight(p) || !mc.level.getWorldBorder().isWithinBounds(p)
+        if (mc.level.isOutsideBuildHeight(p) || !mc.level.getWorldBorder().isWithinBounds(p)
                 || !mc.player.isWithinBlockInteractionRange(p, 0) || !ctx.canPlace()
-                || !mc.level.isUnobstructed(Blocks.SPONGE.defaultBlockState(), p, CollisionContext.placementContext(mc.player))) return;
-        found.add(p);
+                || !mc.level.isUnobstructed(Blocks.SPONGE.defaultBlockState(), p, CollisionContext.placementContext(mc.player))) return null;
+        return p;
     }
 
     private static final class Session {
         final ClientLevel level;
-        final BlockPos hit;
+        final BlockPos hit, aimed;
         final Direction face;
         final Vec3 eye, forward;
         final List<BlockPos> candidates;
@@ -140,9 +159,9 @@ public final class SpongePlanner implements ClientModInitializer {
         long finished;
         boolean done;
 
-        Session(ClientLevel level, BlockPos hit, Direction face, Vec3 eye, Vec3 forward, List<BlockPos> candidates, VisibleWater water) {
+        Session(ClientLevel level, BlockPos hit, Direction face, Vec3 eye, Vec3 forward, BlockPos aimed, List<BlockPos> candidates, VisibleWater water) {
             this.level = level; this.hit = hit; this.face = face; this.eye = eye; this.forward = forward;
-            this.candidates = candidates; this.water = water;
+            this.aimed = aimed; this.candidates = candidates; this.water = water;
         }
 
         boolean matches(Minecraft mc, BlockHitResult actual, Vec3 newEye, Vec3 newForward) {

@@ -14,6 +14,7 @@
   "sponge-planner.edges.tip": "Marks drained cells with water left above or beside them. It does not predict every later fluid tick.",
   "sponge-planner.label": "Show block counts",
   "sponge-planner.opacity": "Preview opacity",
-  "sponge-planner.counts": "%s drained · %s refill edges",
+  "sponge-planner.aim_here": "Aim here · %s",
+  "sponge-planner.counts": "%s drained · refill edges: %s",
   "sponge-planner.partial": " · partial view"
 }

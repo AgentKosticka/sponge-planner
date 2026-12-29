@@ -30,11 +30,14 @@ import java.util.Map;
 /** A separate mod, run only in a new disposable integrated world, never on a remote server. */
 public final class GameProbe implements ClientModInitializer {
     static int marks, waterMarks, observedAlpha;
+    public static boolean nearbyLabel;
     boolean started;
-    int tick, hidden, handPhase;
+    int tick, hidden, handPhase, settledPasses;
+    BlockPos winner;
+    SpongeSearch.Plan lastPlan;
     volatile BlockPos focus;
     volatile Throwable error;
-    volatile boolean checked;
+    volatile boolean checked, offhandPlaced;
 
     public static void mark(int color) {
         if ((color & 0xffffff) == 0xffda63) { marks++; observedAlpha = color >>> 24; }
@@ -78,15 +81,17 @@ public final class GameProbe implements ClientModInitializer {
                     var sp = server.getPlayerList().getPlayer(id);
                     var level = sp.level();
                     var o = sp.blockPosition();
-                    fixture(level, o.above(18), 0);
-                    fixture(level, o.above(36), 1);
-                    fixture(level, o.above(54), 2);
-                    fixture(level, o.above(72), 3);
-                    var a = o.offset(0, -1, 3);
-                    for (int x = -2; x <= 2; x++) for (int z = -1; z <= 1; z++) {
-                        var floor = a.offset(x, 0, z);
-                        level.setBlockAndUpdate(floor, Blocks.STONE.defaultBlockState());
-                        level.setBlockAndUpdate(floor.above(), Blocks.WATER.defaultBlockState());
+                    fixture(level, o.east(32).above(18), 0);
+                    fixture(level, o.east(32).above(36), 1);
+                    fixture(level, o.east(32).above(54), 2);
+                    fixture(level, o.east(32).above(72), 3);
+                    // Aim at the rim: the placed cell above it is dry and a later ray hits the pool.
+                    var a = o.offset(0, -1, 1);
+                    for (int x = 0; x <= 4; x++) for (int z = -3; z <= 4; z++) {
+                        var cell = a.offset(x, 0, z);
+                        level.setBlock(cell.below(), Blocks.STONE.defaultBlockState(), 2);
+                        level.setBlock(cell, (x == 0 || x == 4 || z == -3 || z == 4
+                                ? Blocks.STONE : Blocks.WATER).defaultBlockState(), 2);
                     }
                     sp.getInventory().setItem(0, new ItemStack(Items.SPONGE, 1));
                     sp.getInventory().setItem(net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND, new ItemStack(Items.WATER_BUCKET));
@@ -96,20 +101,32 @@ public final class GameProbe implements ClientModInitializer {
             });
         }
         if (focus == null) { require(tick < 180, "world setup did not finish"); return; }
-        Vec3 aim = Vec3.atCenterOf(focus).add(0, .5, 0).subtract(mc.player.getEyePosition());
+        Vec3 aim = Vec3.atCenterOf(focus).add(0, .499, 0).subtract(mc.player.getEyePosition());
         mc.player.setYRot((float)Math.toDegrees(Math.atan2(-aim.x, aim.z)));
         mc.player.setXRot((float)-Math.toDegrees(Math.atan2(aim.y, Math.hypot(aim.x, aim.z))));
         var result = SpongePlanner.current();
-        if (hidden == 0 && result != null && !result.absorbed().isEmpty() && marks > 0 && waterMarks > 0) {
+        if (hidden == 0 && result != null && result.absorbed().size() > 0 && marks > 0 && waterMarks > 0
+                && !result.placement().equals(focus.above())) {
+            if (winner == null) winner = result.placement();
+            // Count new, completed snapshots, not ticks displaying the same snapshot.
+            if (result != lastPlan && winner.equals(result.placement())) { settledPasses++; lastPlan = result; }
+        }
+        if (hidden == 0 && winner != null) {
+            require(result != null && result.placement().equals(winner), "marker jumped during steady aim: " + result);
+        }
+        if (hidden == 0 && settledPasses >= 4) {
+            System.out.printf("SPONGE STEADY PASS: %s preserved across %d comparisons%n", winner, settledPasses);
+            require(mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult currentHit && currentHit.getBlockPos().equals(focus), "test crosshair missed the rim");
             hidden = tick;
             require(observedAlpha == 65 * 255 / 100, "renderer ignored opacity from Cloth");
+            require(SpongePlanner.suggestingNearby() && nearbyLabel, "nearby recommendation must tell the player to move their aim");
             net.minecraft.client.Screenshot.grab(mc, false);
             System.out.printf("SPONGE RENDER PASS: %d water cells, %d placement and %d water draws%n", result.absorbed().size(), marks, waterMarks);
             var id = mc.player.getUUID();
             server.execute(() -> {
                 try {
                     var p = server.getPlayerList().getPlayer(id);
-                    require(p.level().getFluidState(focus.above()).is(FluidTags.WATER), "preview changed real pool");
+                    require(p.level().getFluidState(focus.east()).is(FluidTags.WATER), "preview changed real pool");
                     require(p.getMainHandItem().is(Items.SPONGE), "preview consumed the held sponge");
                     p.getInventory().setItem(0, new ItemStack(Items.WATER_BUCKET));
                     p.getInventory().setItem(net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND, new ItemStack(Items.SPONGE));
@@ -124,27 +141,65 @@ public final class GameProbe implements ClientModInitializer {
             var id = mc.player.getUUID();
             server.execute(() -> {
                 var p = server.getPlayerList().getPlayer(id);
-                p.getInventory().setItem(0, ItemStack.EMPTY);
+                p.getInventory().setItem(0, new ItemStack(Items.STONE));
                 p.inventoryMenu.broadcastChanges();
             });
         }
-        if (handPhase == 1 && mc.player.getMainHandItem().isEmpty() && result != null && !result.absorbed().isEmpty()) {
-            require(mc.player.getOffhandItem().is(Items.SPONGE), "offhand setup changed");
+        if (handPhase == 1 && mc.player.getMainHandItem().is(Items.STONE)) {
+            require(result == null, "offhand sponge previewed despite main-hand block");
             handPhase = 2;
             var id = mc.player.getUUID();
             server.execute(() -> {
                 var p = server.getPlayerList().getPlayer(id);
-                p.getInventory().setItem(net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND, ItemStack.EMPTY);
+                p.getInventory().setItem(0, ItemStack.EMPTY);
                 p.inventoryMenu.broadcastChanges();
             });
         }
-        if (handPhase == 2 && mc.player.getOffhandItem().isEmpty() && result == null) {
+        if (handPhase == 2 && mc.player.getMainHandItem().isEmpty() && result != null && !result.absorbed().isEmpty()) {
+            require(mc.player.getOffhandItem().is(Items.SPONGE), "offhand setup changed");
             handPhase = 3;
-            System.out.println("SPONGE HANDS PASS: main hand wins with both tools, offhand alone works, putting it away clears the preview");
+            var id = mc.player.getUUID();
+            server.execute(() -> {
+                var p = server.getPlayerList().getPlayer(id);
+                p.getInventory().setItem(0, new ItemStack(Items.IRON_PICKAXE));
+                p.inventoryMenu.broadcastChanges();
+            });
+        }
+        if (handPhase == 3 && mc.player.getMainHandItem().is(Items.IRON_PICKAXE)) {
+            require(SpongePlanner.active(mc) && result != null, "stock pickaxe blocked the offhand sponge preview");
+            handPhase = 4;
+            var id = mc.player.getUUID();
+            server.execute(() -> {
+                var level = server.getPlayerList().getPlayer(id).level();
+                for (int x = 1; x <= 3; x++) for (int z = -2; z <= 3; z++)
+                    level.setBlock(focus.offset(x,0,z), Blocks.AIR.defaultBlockState(), 2);
+            });
+        }
+        if (handPhase == 4 && !mc.level.getFluidState(focus.east()).is(FluidTags.WATER)
+                && result != null && result.absorbed().isEmpty()) {
+            System.out.println("SPONGE REFRESH PASS: a drained pool clears the estimate without changing aim");
+            handPhase = 5;
+            net.minecraft.client.KeyMapping.click(com.mojang.blaze3d.platform.InputConstants.getKey(mc.options.keyUse.saveString()));
+        }
+        if (handPhase == 5 && !offhandPlaced && mc.level.getBlockState(focus.above()).is(Blocks.SPONGE)) {
+            var id = mc.player.getUUID();
+            // Client placement is speculative. Wait for the integrated server to receive the use.
+            server.execute(() -> {
+                var p = server.getPlayerList().getPlayer(id);
+                if (!offhandPlaced && p.level().getBlockState(focus.above()).is(Blocks.SPONGE)) {
+                    offhandPlaced = true;
+                    p.getInventory().setItem(net.minecraft.world.entity.player.Inventory.SLOT_OFFHAND, ItemStack.EMPTY);
+                    p.inventoryMenu.broadcastChanges();
+                }
+            });
+        }
+        if (handPhase == 5 && offhandPlaced && mc.player.getOffhandItem().isEmpty() && result == null) {
+            handPhase = 6;
+            System.out.println("SPONGE HANDS PASS: sponge, water bucket, building block, offhand alone, actual offhand placement with pickaxe and empty hands");
             System.out.println("SPONGE PROBE PASS: vanilla cell parity, Cloth menu, real preview, unchanged pool and empty-hand cleanup");
             mc.stop();
         }
-        require(tick < 350, "no visible preview, markers=" + marks + "/" + waterMarks + ", hit=" + mc.hitResult + ", plan=" + result);
+        require(tick < 500, "probe timed out in hand phase " + handPhase + ", current target " + (result == null ? null : result.placement()) + ", sampled wet count " + (result == null ? 0 : result.absorbed().size()));
     }
 
     private static void fixture(ServerLevel level, BlockPos o, int type) {

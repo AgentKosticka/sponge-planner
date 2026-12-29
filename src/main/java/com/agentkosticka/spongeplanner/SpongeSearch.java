@@ -22,8 +22,8 @@ final class SpongeSearch {
         }
     }
 
-    record Plan(BlockPos placement, List<BlockPos> absorbed, Set<BlockPos> edges, boolean partial) {
-        int sheltered() { return absorbed.size() - edges.size(); }
+    record Plan(BlockPos placement, List<BlockPos> absorbed, Set<BlockPos> edges, int uncertainEdges, boolean partial) {
+        int sheltered() { return absorbed.size() - edges.size() - uncertainEdges; }
 
         boolean beats(Plan other) {
             if (other == null) return true;
@@ -45,7 +45,8 @@ final class SpongeSearch {
     private final Pass outer;
     private Pass neighborPass;
     private boolean partial;
-    private int edgeCell, edgeSide;
+    private int edgeCell, edgeSide, uncertainEdges;
+    private boolean uncertainFeeder;
     private Plan result;
 
     SpongeSearch(BlockPos origin, Function<BlockPos, Cell> sample) {
@@ -100,16 +101,24 @@ final class SpongeSearch {
                 BlockPos p = here.relative(side);
                 if (!taken.contains(p) && !p.equals(origin)) {
                     Cell adjacent = sample.apply(p);
-                    if (adjacent == Cell.UNKNOWN || adjacent == Cell.WATERLOGGED) partial = true;
+                    if (adjacent == Cell.UNKNOWN || adjacent == Cell.WATERLOGGED) {
+                        partial = true;
+                        uncertainFeeder = true;
+                    }
                     if (adjacent.canEnterFrom(side)) {
                         edges.add(here);
                         edgeSide = FEEDERS.length;
                     }
                 }
                 work++;
-                if (edgeSide == FEEDERS.length) { edgeSide = 0; edgeCell++; }
+                if (edgeSide == FEEDERS.length) {
+                    if (uncertainFeeder && !edges.contains(here)) uncertainEdges++;
+                    uncertainFeeder = false;
+                    edgeSide = 0;
+                    edgeCell++;
+                }
             } else {
-                result = new Plan(origin, List.copyOf(taken), Set.copyOf(edges), partial);
+                result = new Plan(origin, List.copyOf(taken), Set.copyOf(edges), uncertainEdges, partial);
             }
         }
         return work;

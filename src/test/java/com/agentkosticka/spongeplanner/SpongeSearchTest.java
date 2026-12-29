@@ -84,9 +84,25 @@ final class SpongeSearchTest {
 
     @Test void rankRewardsWaterWithoutAnOpenEdgeAndKeepsAimOnTies() {
         var drained = List.of(O.east(), O.north(), O.south());
-        var exposed = new SpongeSearch.Plan(O, drained, java.util.Set.of(O.east(), O.north()), false);
-        var sheltered = new SpongeSearch.Plan(O.west(), drained.subList(0, 2), java.util.Set.of(), false);
+        var exposed = new SpongeSearch.Plan(O, drained, java.util.Set.of(O.east(), O.north()), 0, false);
+        var sheltered = new SpongeSearch.Plan(O.west(), drained.subList(0, 2), java.util.Set.of(), 0, false);
         assertTrue(sheltered.beats(exposed)); assertFalse(exposed.beats(sheltered)); assertFalse(sheltered.beats(sheltered));
+    }
+
+    @Test void missingFeedersDoNotImproveTheRanking() {
+        var ambiguous = new HashMap<BlockPos, SpongeSearch.Cell>();
+        for (int i = 1; i <= 6; i++) ambiguous.put(O.east(i), OPEN_WATER);
+        ambiguous.put(O.east(6).east(), UNKNOWN);
+        // Cannot see one of the side faces of two more opened cells.
+        ambiguous.put(O.east(3).north(), UNKNOWN);
+        ambiguous.put(O.east(4).north(), UNKNOWN);
+        var partial = run(O, p -> ambiguous.getOrDefault(p, DRY));
+        assertEquals(6, partial.absorbed().size());
+        assertEquals(3, partial.sheltered());
+        var clear = run(O, p -> List.of(O.west(), O.west(2), O.west(3), O.west(4)).contains(p) ? OPEN_WATER : DRY);
+        assertTrue(clear.beats(partial));
+        ambiguous.put(O.east(7), OPEN_WATER);
+        assertEquals(3, run(O, p -> ambiguous.getOrDefault(p, DRY)).sheltered());
     }
 
     @Test void slicingWorkBudgetsAlsoBoundsSampling() {
