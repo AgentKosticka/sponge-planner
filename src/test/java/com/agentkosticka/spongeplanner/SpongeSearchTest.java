@@ -22,6 +22,16 @@ final class SpongeSearchTest {
         return search.result();
     }
 
+    @Test void aimingHintFollowsTheScreenNotWorldAxes() {
+        assertEquals("aim.there", Overlay.aimKey(0, 0));
+        assertEquals("aim.left", Overlay.aimKey(-1, .1));
+        assertEquals("aim.right", Overlay.aimKey(1, -.1));
+        assertEquals("aim.up", Overlay.aimKey(.1, 1));
+        assertEquals("aim.down", Overlay.aimKey(-.1, -1));
+        assertEquals("aim.up_left", Overlay.aimKey(-1, 1));
+        assertEquals("aim.down_right", Overlay.aimKey(1, -1));
+    }
+
     @Test void sealedRoomDrainsWithoutRefill() {
         var cells = List.of(O.east(), O.east(2), O.east(2).north(), O.east().above());
         var plan = run(O, p -> cells.contains(p) ? OPEN_WATER : DRY);

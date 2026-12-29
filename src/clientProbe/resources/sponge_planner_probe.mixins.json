@@ -3,7 +3,8 @@
   "package": "com.agentkosticka.spongeplanner.probe",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "GizmoProbe"
+    "GizmoProbe",
+    "HudProbe"
   ],
   "injectors": {
     "defaultRequire": 1

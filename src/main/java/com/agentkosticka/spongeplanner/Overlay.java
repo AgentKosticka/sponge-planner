@@ -1,6 +1,8 @@
 package com.agentkosticka.spongeplanner;
 
 import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.network.chat.Component;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.extract.LevelExtractor;
 import net.minecraft.core.BlockPos;
@@ -31,14 +33,43 @@ public final class Overlay {
             }
             if (!frustum.isVisible(origin)) return;
             Gizmos.cuboid(origin.inflate(.012), GizmoStyle.strokeAndFill(color(0xffda63, alpha), 2f, color(0xffda63, alpha / 3)));
-            if (settings.showLabel) {
-                String label = SpongePlanner.text("counts", p.absorbed().size(), p.edges().size()).getString();
-                if (SpongePlanner.suggestingNearby()) label = SpongePlanner.text("aim_here", label).getString();
-                if (p.partial()) label += SpongePlanner.text("partial").getString();
-                Gizmos.billboardText(label, Vec3.atCenterOf(p.placement()).add(0, .8, 0),
-                        net.minecraft.gizmos.TextGizmo.Style.forColorAndCentered(color(0xffe6a3, Math.max(100, alpha))).withScale(.20f));
-            }
         }
+    }
+
+    static void hud(GuiGraphicsExtractor gui) {
+        var p = SpongePlanner.current();
+        var settings = SpongePlanner.SETTINGS;
+        var mc = Minecraft.getInstance();
+        if (p == null || p.absorbed().isEmpty() || !settings.showLabel || settings.opacity == 0
+                || !SpongePlanner.active(mc)) return;
+
+        int x = gui.guiWidth() / 2, y = gui.guiHeight() / 2 + 13;
+        int alpha = Math.max(180, settings.opacity * 255 / 100);
+        Component hint = null;
+        if (SpongePlanner.suggestingNearby()) {
+            var camera = mc.gameRenderer.mainCamera();
+            var target = Vec3.atCenterOf(p.placement()).subtract(camera.position()).toVector3f();
+            hint = SpongePlanner.text(aimKey(-target.dot(camera.leftVector()), target.dot(camera.upVector())));
+        }
+        if (p.partial()) {
+            var partial = SpongePlanner.text("partial");
+            hint = hint == null ? partial : hint.copy().append(" · ").append(partial);
+        }
+        if (hint != null) {
+            gui.centeredText(mc.font, hint, x, y, color(0xffdf7c, alpha));
+            y += mc.font.lineHeight + 1;
+        }
+        gui.centeredText(mc.font, SpongePlanner.text("counts", p.absorbed().size(), p.edges().size()),
+                x, y, color(0xffffef, alpha));
+    }
+
+    static String aimKey(double right, double up) {
+        // Eight compass sectors in screen space; don't reverse direction near a screen edge.
+        double x = Math.abs(right), y = Math.abs(up);
+        if (x + y < 1e-5) return "aim.there";
+        if (y < x * .4142) return right < 0 ? "aim.left" : "aim.right";
+        if (x < y * .4142) return up < 0 ? "aim.down" : "aim.up";
+        return "aim." + (up < 0 ? "down_" : "up_") + (right < 0 ? "left" : "right");
     }
 
     private static int color(int rgb, int alpha) { return alpha << 24 | rgb; }

@@ -5,6 +5,8 @@ import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.loader.api.FabricLoader;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
+import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
@@ -46,6 +48,8 @@ public final class SpongePlanner implements ClientModInitializer {
         var group = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("sponge-planner", "main"));
         toggle = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.sponge-planner.toggle", InputConstants.UNKNOWN.getValue(), group));
         ClientTickEvents.END_CLIENT_TICK.register(SpongePlanner::update);
+        HudElementRegistry.attachElementAfter(VanillaHudElements.CROSSHAIR,
+                Identifier.fromNamespaceAndPath("sponge-planner", "forecast"), Overlay::hud);
     }
 
     static Component text(String key, Object... args) { return Component.translatable("sponge-planner." + key, args); }
@@ -98,10 +102,10 @@ public final class SpongePlanner implements ClientModInitializer {
         }
         boolean changed = session == null || !session.matches(mc, hit, eye, forward);
         if (changed || session.done && tick - session.finished >= 6) {
-            if (changed) display = null;
             var aimed = placement(mc, hit);
             var candidates = candidates(mc, hit, aimed, eye, forward, reach);
             if (candidates.isEmpty()) { invalidate(); return; }
+            if (changed || display != null && !candidates.contains(display.placement())) display = null;
             session = new Session(mc.level, hit.getBlockPos().immutable(), hit.getDirection(), eye, forward,
                     aimed, candidates, new VisibleWater(mc.level, mc.player, eye));
         }

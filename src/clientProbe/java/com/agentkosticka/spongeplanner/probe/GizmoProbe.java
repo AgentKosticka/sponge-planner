@@ -12,11 +12,6 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 @Mixin(Gizmos.class)
 abstract class GizmoProbe {
-    @Inject(method = "billboardText", at = @At("RETURN"))
-    private static void label(String label, net.minecraft.world.phys.Vec3 at, net.minecraft.gizmos.TextGizmo.Style style, CallbackInfoReturnable<GizmoProperties> info) {
-        if (label.startsWith("Aim here")) GameProbe.nearbyLabel = true;
-    }
-
     @Inject(method = "cuboid(Lnet/minecraft/world/phys/AABB;Lnet/minecraft/gizmos/GizmoStyle;)Lnet/minecraft/gizmos/GizmoProperties;", at = @At("RETURN"))
     private static void submitted(AABB box, GizmoStyle style, CallbackInfoReturnable<GizmoProperties> info) {
         GameProbe.mark(style.stroke());

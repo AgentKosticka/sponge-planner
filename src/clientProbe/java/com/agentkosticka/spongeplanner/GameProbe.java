@@ -30,7 +30,12 @@ import java.util.Map;
 /** A separate mod, run only in a new disposable integrated world, never on a remote server. */
 public final class GameProbe implements ClientModInitializer {
     static int marks, waterMarks, observedAlpha;
-    public static boolean nearbyLabel;
+    public static boolean countsVisible;
+    public static String aimHint;
+    Object lastObstructedScan;
+    int freshScans;
+    boolean restoring;
+    volatile BlockState original;
     boolean started;
     int tick, hidden, handPhase, settledPasses;
     BlockPos winner;
@@ -119,13 +124,43 @@ public final class GameProbe implements ClientModInitializer {
             require(mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult currentHit && currentHit.getBlockPos().equals(focus), "test crosshair missed the rim");
             hidden = tick;
             require(observedAlpha == 65 * 255 / 100, "renderer ignored opacity from Cloth");
-            require(SpongePlanner.suggestingNearby() && nearbyLabel, "nearby recommendation must tell the player to move their aim");
+            require(SpongePlanner.suggestingNearby() && aimHint != null && aimHint.contains("left") && countsVisible,
+                    "nearby recommendation must visibly point left toward the pool: " + aimHint);
             net.minecraft.client.Screenshot.grab(mc, false);
-            System.out.printf("SPONGE RENDER PASS: %d water cells, %d placement and %d water draws%n", result.absorbed().size(), marks, waterMarks);
+            System.out.printf("SPONGE RENDER PASS: %d water cells, %d placement and %d water draws, '%s'%n", result.absorbed().size(), marks, waterMarks, aimHint);
             var id = mc.player.getUUID();
             server.execute(() -> {
                 try {
                     var p = server.getPlayerList().getPlayer(id);
+                    original = p.level().getBlockState(winner);
+                    p.level().setBlockAndUpdate(winner, Blocks.STONE.defaultBlockState());
+                } catch (Throwable t) { error = t; }
+            });
+        }
+        if (hidden > 0 && !restoring && original != null && mc.level.getBlockState(winner).is(Blocks.STONE)) {
+            try {
+                var field = SpongePlanner.class.getDeclaredField("session");
+                field.setAccessible(true);
+                Object scan = field.get(null);
+                if (scan != null && scan != lastObstructedScan) {
+                    var candidates = scan.getClass().getDeclaredField("candidates");
+                    candidates.setAccessible(true);
+                    if (!((java.util.List<?>)candidates.get(scan)).contains(winner)) {
+                        require(result == null || !result.placement().equals(winner), "occupied alternate still recommended");
+                        lastObstructedScan = scan;
+                        freshScans++;
+                    }
+                }
+            } catch (ReflectiveOperationException e) { throw new AssertionError(e); }
+        }
+        if (!restoring && freshScans >= 2) {
+            restoring = true;
+            System.out.println("SPONGE CUTOVER PASS: an occupied recommendation disappeared on the first new search");
+            var id = mc.player.getUUID();
+            server.execute(() -> {
+                try {
+                    var p = server.getPlayerList().getPlayer(id);
+                    p.level().setBlockAndUpdate(winner, original);
                     require(p.level().getFluidState(focus.east()).is(FluidTags.WATER), "preview changed real pool");
                     require(p.getMainHandItem().is(Items.SPONGE), "preview consumed the held sponge");
                     p.getInventory().setItem(0, new ItemStack(Items.WATER_BUCKET));

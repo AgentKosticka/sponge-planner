@@ -12,9 +12,17 @@
   "sponge-planner.water": "Vysušená voda (modře)",
   "sponge-planner.edges": "Možný přítok (oranžově)",
   "sponge-planner.edges.tip": "Označí vysušené bloky, nad kterými nebo vedle kterých zůstane voda. Další šíření vody nepředpovídá.",
-  "sponge-planner.label": "Ukázat počty bloků",
+  "sponge-planner.label": "Ukázat počty bloků a směr zamíření",
   "sponge-planner.opacity": "Krytí náhledu",
-  "sponge-planner.aim_here": "Zamiř sem · %s",
   "sponge-planner.counts": "K vysušení: %s · Možný přítok: %s",
-  "sponge-planner.partial": " · část mimo dohled"
+  "sponge-planner.partial": "Část mimo dohled",
+  "sponge-planner.aim.there": "Zamiř na žlutý blok",
+  "sponge-planner.aim.left": "Zamiř doleva",
+  "sponge-planner.aim.right": "Zamiř doprava",
+  "sponge-planner.aim.up": "Zamiř nahoru",
+  "sponge-planner.aim.down": "Zamiř dolů",
+  "sponge-planner.aim.up_left": "Zamiř vlevo nahoru",
+  "sponge-planner.aim.up_right": "Zamiř vpravo nahoru",
+  "sponge-planner.aim.down_left": "Zamiř vlevo dolů",
+  "sponge-planner.aim.down_right": "Zamiř vpravo dolů"
 }
