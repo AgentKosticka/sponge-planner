@@ -54,7 +54,7 @@ public final class Menu implements ModMenuApi {
                     Minecraft.getInstance().options.save();
                     s.save(SpongePlanner.FILE);
                     SpongePlanner.invalidate();
-                    AreaPlanner.clear();
+                    AreaPlanner.settingsChanged();
                 }).build();
             };
         }

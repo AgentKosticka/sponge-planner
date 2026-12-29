@@ -28,12 +28,15 @@ final class AreaGameProbe {
     private DrainRoute.Divider expected;
     private DrainRoute.Spot target;
     private int expectedCount;
+    private boolean atOverlook, checkedHide, checkedSettings;
+    private BlockPos markBase;
     private BlockPos wallPos;
 
     private static void require(boolean value,String msg) { if (!value) throw new AssertionError(msg); }
 
     void update(Minecraft mc) {
         tick++;
+        require(tick<900,"area input sequence stalled in phase "+phase);
         if (error != null) throw new AssertionError("area fixture failed",error);
         var server = Objects.requireNonNull(mc.getSingleplayerServer());
         var id = mc.player.getUUID();
@@ -58,7 +61,7 @@ final class AreaGameProbe {
                 sp.getInventory().setItem(1,new ItemStack(Items.PRISMARINE,16));
                 sp.inventoryMenu.broadcastChanges();
                 sp.getAbilities().flying=true; sp.onUpdateAbilities();
-                sp.teleportTo(o.getX()-1.6,o.getY()+3,o.getZ()+.5);
+                sp.teleportTo(o.getX()-1.6,o.getY()+7,o.getZ()+.5);
                 origin=o;
             } catch (Throwable t) { error=t; }
         });
@@ -83,7 +86,22 @@ final class AreaGameProbe {
         if (phase==4 && tick>changed+5 && mc.player.getMainHandItem().is(Items.PRISMARINE) && tick%8==0)
             click(mc.options.keyHotbarSlots[0]);
         if (phase<=3) aim(mc,Vec3.atCenterOf(origin));
+        if (phase==1 && AreaPlanner.selected() && !atOverlook) {
+            atOverlook=true;
+            server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(origin.getX()-1.6,origin.getY()+3,origin.getZ()+.5));
+        }
         if (phase==0 && tick>46 && mc.player.getMainHandItem().is(Items.SPONGE)) {
+            if (!GameProbe.areaHintVisible || !AreaPlanner.showSelectHint()) return;
+            require(SpongePlanner.current()==null && !mc.player.isWithinBlockInteractionRange(origin,0),
+                    "hint fixture was already in ordinary placement range");
+            var mapping=SpongePlanner.areaKey;
+            var original=InputConstants.getKey(mapping.saveString());
+            mapping.setKey(InputConstants.getKey(mc.options.keyInventory.saveString()));
+            require(!SpongePlanner.usableKey(mc,mapping),"shared key considered usable");
+            mapping.setKey(InputConstants.UNKNOWN);
+            require(!SpongePlanner.usableKey(mc,mapping),"unbound key considered usable");
+            mapping.setKey(original); KeyMapping.resetMapping();
+            System.out.println("AREA DISCOVERY: visible J hint outside placement range, unbound/conflicting bindings rejected");
             click(SpongePlanner.areaKey); phase=1; changed=tick;
         } else if (phase==1 && r!=null && r.suggestion()!=null && tick>changed+7) {
             if (!mc.levelRenderer.isSectionCompiledAndVisible(origin,800)
@@ -100,6 +118,18 @@ final class AreaGameProbe {
             mc.options.keyShift.setDown(false);
             if (!AreaPlanner.hasDivider()) throw new AssertionError("Sneak + area key lost its visible divider");
             if (r==null || r.modeled()==null) return;
+            if (!checkedSettings) {
+                var menu=(me.shedaniel.clothconfig2.gui.AbstractConfigScreen)new Menu().getModConfigScreenFactory().create(new net.minecraft.client.gui.screens.PauseScreen(true));
+                mc.gui.setScreen(menu);
+                var opacity=(me.shedaniel.clothconfig2.gui.entries.IntegerSliderEntry)menu.getCategorizedEntries()
+                        .get(SpongePlanner.text("overlay")).stream().filter(e->e.getFieldName().equals(SpongePlanner.text("opacity")))
+                        .findFirst().orElseThrow();
+                opacity.setValue(70); menu.saveAll(true); mc.gui.setScreen(null); checkedSettings=true;
+                require(AreaPlanner.selected() && AreaPlanner.hasDivider() && SpongePlanner.SETTINGS.opacity==70,
+                        "changing display opacity erased the selected room or its divider");
+                System.out.println("AREA SETTINGS: real Cloth opacity change retained the selected room and divider");
+                return;
+            }
             if (++stable<12) return; stable=0;
             require(!r.open() && r.pocket().size()>=40 && r.pocket().size()<=51,"divider selected wrong side: "+r.pocket().size());
             require(r.steps().size()==1 && r.unplanned()==0,"no single-placement plan for the small room: "+r.steps());
@@ -113,12 +143,18 @@ final class AreaGameProbe {
             server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(wallPos.getX()+.5,wallPos.getY()+2,wallPos.getZ()+.5));
         } else if (phase==31 && mc.player.getMainHandItem().is(Items.PRISMARINE) && AreaPlanner.construction()!=null) {
             var guide=AreaPlanner.construction(); require(guide.unfinished().contains(wallPos),"building-block guide lost its marker");
+            if (!checkedHide) { mc.gui.hud.toggle(); phase=311; changed=tick; return; }
             aim(mc,Vec3.atCenterOf(wallPos.below()).add(0,.499,0));
             if (tick>changed+9 && mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult h
                     && h.getBlockPos().equals(wallPos.below()) && h.getDirection()==net.minecraft.core.Direction.UP) {
                 screenshot(mc,"03-build-divider");
                 click(mc.options.keyUse); phase=32; changed=tick;
             }
+        } else if (phase==311 && tick>changed+4) {
+            require(mc.gui.hud.isHidden() && AreaPlanner.selected() && AreaPlanner.result()==null
+                    && AreaPlanner.construction()==null && SpongePlanner.current()==null,"F1 kept an invisible forecast");
+            mc.gui.hud.toggle(); checkedHide=true; phase=31; changed=tick;
+            System.out.println("AREA F1: hidden HUD paused the guide and computation without clearing the selection");
         } else if (phase==32 && mc.level.getBlockState(wallPos).is(Blocks.PRISMARINE)
                 && AreaPlanner.construction()!=null && AreaPlanner.construction().unfinished().isEmpty()) {
             require(AreaPlanner.construction().unseen()==0,"wall completion not visible");
@@ -171,8 +207,27 @@ final class AreaGameProbe {
             click(SpongePlanner.areaKey); phase=7; changed=tick;
         } else if (phase==7 && !AreaPlanner.selected() && flowed) {
             require(!AreaPlanner.hasDivider(),"clear left a virtual wall");
-            System.out.println("SPONGE PROBE PASS: area detection, planned inlet wall, manual real sponge, progress and clear");
-            phase=8; mc.stop();
+            markBase=origin.above(10);
+            server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(markBase.getX()+.5,markBase.getY(),markBase.getZ()+.5));
+            phase=8; changed=tick;
+        } else if ((phase==8 || phase==9) && tick>changed+5) {
+            var front=markBase.east(4).above(); var behind=markBase.west().above();
+            aim(mc,Vec3.atCenterOf(front));
+            if(tick>changed+10 && phase==8) {
+                var backFar=markBase.west(8).above(); var frontFar=markBase.east(8).above();
+                require(AreaOverlay.navigation(mc,new DrainRoute.Spot(backFar,backFar.below(),false)).equals("area.turn"),
+                        "unreachable target behind player only told them to walk closer");
+                require(AreaOverlay.navigation(mc,new DrainRoute.Spot(frontFar,frontFar.below(),false)).equals("area.move"),
+                        "no move-closer instruction after facing the unreachable target");
+                require(front.equals(AreaOverlay.visibleWallMark(mc,List.of(behind,front))),"near offscreen wall swallowed farther visible mark");
+                server.execute(()->server.getPlayerList().getPlayer(id).level().setBlockAndUpdate(markBase.east(2).above(),Blocks.STONE.defaultBlockState()));
+                phase=9; changed=tick;
+            } else if(phase==9 && mc.level.getBlockState(markBase.east(2).above()).is(Blocks.STONE)) {
+                require(AreaOverlay.visibleWallMark(mc,List.of(behind,front))==null,"reticle drew through solid obstruction");
+                System.out.println("AREA RETICLE: nearer offscreen cell skipped, solid occluder hides the farther mark");
+                System.out.println("SPONGE PROBE PASS: area detection, planned inlet wall, manual real sponge, progress and clear");
+                phase=10; mc.stop();
+            }
         }
         require(tick<720,"area probe timed out in phase "+phase+" with "+(r==null?"no plan":"pocket="+r.pocket().size()+", steps="+r.steps().size()+", open="+r.open()+", divider="+r.suggestion()));
     }

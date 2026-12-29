@@ -21,7 +21,7 @@ final class AreaOverlay {
 
     static void extract(LevelExtractor extractor, Frustum frustum) {
         var mc = Minecraft.getInstance();
-        if (mc.level==null || mc.player==null || mc.gui.screen()!=null) return;
+        if (mc.level==null || mc.player==null || mc.gui.screen()!=null || mc.gui.hud.isHidden()) return;
         var r = AreaPlanner.result();
         var s = SpongePlanner.SETTINGS;
         var guide=AreaPlanner.construction();
@@ -102,7 +102,7 @@ final class AreaOverlay {
     private record Row(Component text, int color) {}
     static void hud(GuiGraphicsExtractor gui) {
         var mc = Minecraft.getInstance();
-        if (mc.level==null || mc.player==null || mc.gui.screen()!=null) return;
+        if (mc.level==null || mc.player==null || mc.gui.screen()!=null || mc.gui.hud.isHidden()) return;
         var s = SpongePlanner.SETTINGS;
         var guide=AreaPlanner.construction();
         if (!s.showLabel || s.opacity==0 || guide==null && !SpongePlanner.active(mc)) return;
@@ -114,10 +114,10 @@ final class AreaOverlay {
             if (!guide.unfinished().isEmpty()) rows.add(row(CHALK,"area.wall_left",guide.unfinished().size()));
             if (guide.unseen()>0) rows.add(row(MINT,"area.wall_hidden",guide.unseen()));
             if (guide.unfinished().isEmpty() && guide.unseen()==0) rows.add(row(CHALK,"area.wall_done"));
-            rows.add(row(MINT,"area.clear",key));
+            rows.add(clearRow(key));
         } else if (r == null) {
             rows.add(row(SEA,"area.scanning"));
-            rows.add(row(MINT,"area.clear",key));
+            rows.add(clearRow(key));
         } else {
             boolean trial = r.modeled()!=null;
             if(!trial && r.pockets()>1) rows.add(row(SEA,"area.pockets",r.pockets(),r.pocket().size()));
@@ -126,19 +126,8 @@ final class AreaOverlay {
             if (r.pocket().isEmpty()) rows.add(row(CHALK,r.partial()?"area.lost":"area.dry"));
             else if (r.steps().isEmpty()) rows.add(row(AMBER,"area.reposition"));
             else {
-                var next = r.steps().getFirst(); var nextPos = next.spot().pos();
-                String action;
-                var aim=AreaPlanner.aimStatus(mc,nextPos);
-                if (trial) action="area.after";
-                else if (aim==AreaPlanner.Aim.SNEAK) action="area.sneak";
-                else if (aim==AreaPlanner.Aim.READY) action="area.aimed";
-                else if (!mc.player.isWithinBlockInteractionRange(nextPos,0) || mc.player.getEyePosition().distanceToSqr(next.spot().hit())
-                        > Math.pow(mc.player.blockInteractionRange(),2)+1e-5) action="area.move";
-                else {
-                    var camera = mc.gameRenderer.mainCamera();
-                    var dir = next.spot().hit().subtract(camera.position()).toVector3f();
-                    action = dir.dot(camera.forwardVector())<0 ? "area.turn" : Overlay.aimKey(-dir.dot(camera.leftVector()),dir.dot(camera.upVector()));
-                }
+                var next = r.steps().getFirst();
+                String action=trial?"area.after":navigation(mc,next.spot());
                 rows.add(new Row(SpongePlanner.text(action).copy().append(" · ").append(SpongePlanner.text("area.count",next.removed())),GOLD));
                 if (r.unplanned()>0) rows.add(row(CHALK,"area.route_count",r.steps().size(),r.unplanned()));
                 else if (r.steps().size()>1) rows.add(row(CHALK,r.refill()?"area.route_refill":"area.route_complete",r.steps().size()));
@@ -146,22 +135,18 @@ final class AreaOverlay {
             if (r.open()) rows.add(row(AMBER,"area.open"));
             else if (r.partial()) rows.add(row(AMBER,"partial"));
             if (r.refill() && r.steps().size()>1 && r.unplanned()>0) rows.add(row(AMBER,"area.before_refill"));
-            if (r.modeled()!=null || s.showDivider && r.suggestion()!=null) {
+            if (AreaPlanner.keyReady() && (r.modeled()!=null || s.showDivider && r.suggestion()!=null)) {
                 var combination = mc.options.keyShift.getTranslatedKeyMessage().copy().append("+").append(key);
                 rows.add(r.modeled()!=null ? row(MINT,"area.live",combination) :
                         row(MINT,"area.try_divider",combination,r.suggestion().blocks().size()));
-            } else rows.add(row(MINT,"area.clear",key));
+            } else rows.add(clearRow(key));
         }
         // A small screen-space reticle stays legible through transparent water. Ray-check
         // the intended surface each frame; never put the reticle over a solid obstruction.
         if (guide!=null || r!=null && r.modeled()!=null) {
             var wall=guide!=null?guide.unfinished():r.modeled().blocks();
-            var eye=mc.player.getEyePosition();
-            // Only project a wall cross if its own surface is visible, including after walking
-            // around the corner between the last survey tick and this frame.
-            wall.stream().sorted(java.util.Comparator.comparingDouble(p->Vec3.atCenterOf(p).distanceToSqr(eye)))
-                    .filter(p->VisibleWater.canSee(mc.level,mc.player,eye,p)).findFirst()
-                    .ifPresent(p->reticle(mc,gui,Vec3.atCenterOf(p),AMBER));
+            var slot=visibleWallMark(mc,wall);
+            if(slot!=null) reticle(mc,gui,Vec3.atCenterOf(slot),AMBER);
         } else if (r!=null && !r.steps().isEmpty()) {
             var spot=r.steps().getFirst().spot(); var eye=mc.player.getEyePosition();
             if (VisibleWater.loaded(mc.level,eye,spot.hit())) {
@@ -174,11 +159,39 @@ final class AreaOverlay {
         panel(mc,gui,rows);
     }
 
-    private static void reticle(Minecraft mc,GuiGraphicsExtractor gui,Vec3 point,int rgb) {
+    static String navigation(Minecraft mc,DrainRoute.Spot spot) {
+        var aim=AreaPlanner.aimStatus(mc,spot.pos());
+        if (aim==AreaPlanner.Aim.SNEAK) return "area.sneak";
+        if (aim==AreaPlanner.Aim.READY) return "area.aimed";
         var camera=mc.gameRenderer.mainCamera();
-        if (point.subtract(camera.position()).toVector3f().dot(camera.forwardVector())<=0) return;
+        var dir=spot.hit().subtract(camera.position()).toVector3f();
+        if (dir.dot(camera.forwardVector())<0) return "area.turn";
+        String towards=Overlay.aimKey(-dir.dot(camera.leftVector()),dir.dot(camera.upVector()));
+        if (project(mc,spot.hit())==null) return towards;
+        if (!mc.player.isWithinBlockInteractionRange(spot.pos(),0) || mc.player.getEyePosition().distanceToSqr(spot.hit())
+                >Math.pow(mc.player.blockInteractionRange(),2)+1e-5) return "area.move";
+        return towards;
+    }
+
+    static BlockPos visibleWallMark(Minecraft mc,java.util.Collection<BlockPos> wall) {
+        var eye=mc.player.getEyePosition(); BlockPos chosen=null; double distance=Double.POSITIVE_INFINITY;
+        for(var p:wall) {
+            var center=Vec3.atCenterOf(p); double d=center.distanceToSqr(eye);
+            if (d>=distance || project(mc,center)==null || !VisibleWater.canSee(mc.level,mc.player,eye,p)) continue;
+            chosen=p; distance=d;
+        }
+        return chosen;
+    }
+
+    private static Vec3 project(Minecraft mc,Vec3 point) {
+        var camera=mc.gameRenderer.mainCamera();
+        if(point.subtract(camera.position()).toVector3f().dot(camera.forwardVector())<=0) return null;
         var ndc=mc.gameRenderer.projectPointToScreen(point);
-        if (!Double.isFinite(ndc.x) || !Double.isFinite(ndc.y) || Math.abs(ndc.x)>=1 || Math.abs(ndc.y)>=1) return;
+        return Double.isFinite(ndc.x) && Double.isFinite(ndc.y) && Math.abs(ndc.x)<1 && Math.abs(ndc.y)<1 ? ndc : null;
+    }
+
+    private static void reticle(Minecraft mc,GuiGraphicsExtractor gui,Vec3 point,int rgb) {
+        var ndc=project(mc,point); if(ndc==null) return;
         int x=(int)Math.round((ndc.x+1)*gui.guiWidth()*.5), y=(int)Math.round((1-ndc.y)*gui.guiHeight()*.5);
         int a=SpongePlanner.SETTINGS.opacity*255/100;
         int border=color(0x201e18,a), ink=color(rgb,a);
@@ -187,6 +200,10 @@ final class AreaOverlay {
             gui.fill(dx-1,y-2,dx+2,y+3,border); gui.fill(dx,y-1,dx+1,y+2,ink);
             gui.fill(x-2,dy-1,x+3,dy+2,border); gui.fill(x-1,dy,x+2,dy+1,ink);
         }
+    }
+
+    private static Row clearRow(Component key) {
+        return AreaPlanner.keyReady()?row(MINT,"area.clear",key):row(MINT,"area.bind");
     }
 
     private static Row row(int c,String key,Object... values) { return new Row(SpongePlanner.text(key,values),c); }

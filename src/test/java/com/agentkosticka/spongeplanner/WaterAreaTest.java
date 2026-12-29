@@ -143,9 +143,23 @@ final class WaterAreaTest {
         assertFalse(wall.result().bridges().contains(O.east(4)));
     }
 
-    @Test void invisibleDryGapDoesNotRevealThePoolBeyondIt() {
+    @Test void occludedOldGapPreservesOnlyIndependentlyVisibleOldWater() {
         List<BlockPos> past=List.of(O,O.east(),O.east(2),O.east(3));
-        var s=new WaterSurvey(O,8,50,past,p->p.equals(O.east())?UNKNOWN:p.equals(O.east(3))?OPEN_WATER:DRY,past::contains);
+        var s=new WaterSurvey(O,8,50,past,p->p.equals(O.east())?UNKNOWN:
+                p.equals(O.east(3)) || p.equals(O.east().north())?OPEN_WATER:DRY,past::contains);
+        while(s.result()==null)s.advance(2);
+        // North of the hidden former water is outside the selection. Only the known end is counted.
+        assertEquals(Set.of(O.east(3)),s.result().water());
+        assertEquals(Set.of(O.east()),s.result().unseenHistory());
+        assertTrue(route(s.result()).partial());
+        var wall=new WaterSurvey(O,8,50,past,p->p.equals(O.east(3))?OPEN_WATER:DRY,p->!p.equals(O.east()));
+        while(wall.result()==null)wall.advance(2);
+        assertTrue(wall.result().water().isEmpty()); assertEquals(Set.of(O.east()),wall.result().sealed());
+    }
+
+    @Test void aStillHiddenFormerWetEndpointIsNeverCountedAsWater() {
+        List<BlockPos> past=List.of(O,O.east(),O.east(2));
+        var s=new WaterSurvey(O,8,50,past,p->p.equals(O)?DRY:UNKNOWN,past::contains);
         while(s.result()==null)s.advance(2);
         assertTrue(s.result().water().isEmpty()); assertTrue(route(s.result()).partial());
     }

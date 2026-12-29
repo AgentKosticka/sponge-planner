@@ -12,10 +12,10 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 public final class Overlay {
-    private static long introEnd;
     private Overlay() {}
 
     public static void extract(LevelExtractor extractor, Frustum frustum, Vec3 eye) {
+        if (Minecraft.getInstance().gui.hud.isHidden()) return;
         if (AreaPlanner.selected()) { AreaOverlay.extract(extractor, frustum); return; }
         var p = SpongePlanner.current();
         var settings = SpongePlanner.SETTINGS;
@@ -43,11 +43,10 @@ public final class Overlay {
         var p = SpongePlanner.current();
         var settings = SpongePlanner.SETTINGS;
         var mc = Minecraft.getInstance();
-        if (p == null || p.absorbed().isEmpty() || !settings.showLabel || settings.opacity == 0
-                || !SpongePlanner.active(mc)) return;
-
-        int x = gui.guiWidth() / 2, y = gui.guiHeight() / 2 + 13;
-        int alpha = Math.max(180, settings.opacity * 255 / 100);
+        if (!settings.showLabel || !SpongePlanner.active(mc)) return;
+        int x=gui.guiWidth()/2,y=gui.guiHeight()/2+13;
+        int alpha=Math.max(180,settings.opacity*255/100);
+        if (p==null || p.absorbed().isEmpty()) { surveyHint(mc,gui,x,y,alpha); return; }
         Component hint = null;
         if (SpongePlanner.suggestingNearby()) {
             var camera = mc.gameRenderer.mainCamera();
@@ -66,11 +65,13 @@ public final class Overlay {
         }
         gui.centeredText(mc.font, SpongePlanner.text("counts", p.absorbed().size(), p.edges().size()),
                 x, y, color(0xffffef, alpha));
-        if (introEnd == 0) introEnd = System.nanoTime() + 8_000_000_000L;
-        if (!AreaPlanner.used && System.nanoTime() < introEnd && !SpongePlanner.areaKey.isUnbound()) {
-            var tip = SpongePlanner.text("area.prompt",SpongePlanner.areaKey.getTranslatedKeyMessage());
-            if (mc.font.width(tip) < gui.guiWidth()-8)
-                gui.centeredText(mc.font,tip,x,y+mc.font.lineHeight+2,color(0xb9cfc5,alpha));
+        surveyHint(mc,gui,x,y+mc.font.lineHeight+2,alpha);
+    }
+
+    private static void surveyHint(Minecraft mc,GuiGraphicsExtractor gui,int x,int y,int alpha) {
+        if (AreaPlanner.showSelectHint()) {
+            var tip=SpongePlanner.text("area.prompt",SpongePlanner.areaKey.getTranslatedKeyMessage());
+            if (mc.font.width(tip)<gui.guiWidth()-8) gui.centeredText(mc.font,tip,x,y,color(0xb9cfc5,alpha));
         }
     }
 

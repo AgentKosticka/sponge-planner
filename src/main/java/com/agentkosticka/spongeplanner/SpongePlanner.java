@@ -39,7 +39,7 @@ public final class SpongePlanner implements ClientModInitializer {
     static KeyMapping toggle, areaKey;
     private static Session session;
     private static SpongeSearch.Plan display;
-    private static long tick;
+    private static long tick, keyWarning=-200;
     private static final int TICK_BUDGET = 160;
     private static final double MAX_REACH = 8.0;
     private static final int[][] SAMPLES = {{-1,0},{1,0},{0,-1},{0,1},{-1,-1},{1,-1},{-1,1},{1,1}};
@@ -77,15 +77,28 @@ public final class SpongePlanner implements ClientModInitializer {
     }
 
     static boolean active(Minecraft mc) {
-        return SETTINGS.enabled && SETTINGS.opacity>0 && mc.level != null && mc.player != null && mc.player.isAlive()
+        return SETTINGS.enabled && SETTINGS.opacity>0 && !mc.gui.hud.isHidden() && mc.level != null && mc.player != null && mc.player.isAlive()
                 && mc.player.mayBuild() && !mc.player.isSpectator() && mc.gui.screen() == null
                 && mc.getCameraEntity() == mc.player && hand(mc) != null;
+    }
+
+    static boolean usableKey(Minecraft mc,KeyMapping key) {
+        if (key.isUnbound()) return false;
+        for(var other:mc.options.keyMappings) if(other!=key && key.same(other)) return false;
+        return true;
+    }
+    static void warnKey(Minecraft mc) {
+        if (tick-keyWarning>=80) {
+            keyWarning=tick;
+            mc.player.sendSystemMessage(text("area.key_conflict"));
+        }
     }
 
     private static void update(Minecraft mc) {
         tick++;
         while (toggle.consumeClick()) {
-            if (mc.player == null || mc.gui.screen() != null) continue;
+            if (mc.player == null || mc.gui.screen() != null || mc.gui.hud.isHidden()) continue;
+            if (!usableKey(mc,toggle)) { warnKey(mc); continue; }
             SETTINGS.enabled = !SETTINGS.enabled;
             SETTINGS.save(FILE);
             mc.player.sendSystemMessage(text(SETTINGS.enabled ? "on" : "off"));

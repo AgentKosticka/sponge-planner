@@ -60,7 +60,9 @@
   "sponge-planner.area.wall_hidden": "Wall positions out of sight: %s",
   "sponge-planner.area.building": "Build the marked divider",
   "sponge-planner.area.wall_done": "Wall in place. Switch back to a dry sponge.",
-  "sponge-planner.area.turn": "Turn toward yellow",
+  "sponge-planner.area.turn": "Turn around toward yellow",
   "sponge-planner.area.pockets": "Water in %s pockets: %s blocks",
-  "sponge-planner.area.sneak": "Sneak to place here"
+  "sponge-planner.area.sneak": "Sneak to place here",
+  "sponge-planner.area.bind": "Set an area key in Controls",
+  "sponge-planner.area.key_conflict": "That key is shared. Rebind it in Controls."
 }

@@ -65,7 +65,8 @@ final class DrainRoute {
             refill |= !best.drain.edges().isEmpty() || best.drain.uncertainEdges() > 0;
         }
         boolean partial = map.seed() == null || !Collections.disjoint(pocket, map.blind())
-                || !Collections.disjoint(map.bridges(),map.blind()) || pocket.isEmpty() && !map.blind().isEmpty();
+                || !map.unseenHistory().isEmpty() || !Collections.disjoint(map.bridges(),map.blind())
+                || pocket.isEmpty() && !map.blind().isEmpty();
         Divider suggestion = null;
         if (pockets==1 && split == null && (open || !steps.isEmpty() && (steps.size() > 1 || !remaining.isEmpty()) || steps.isEmpty() && pocket.size() > 64))
             suggestion = suggest(map);

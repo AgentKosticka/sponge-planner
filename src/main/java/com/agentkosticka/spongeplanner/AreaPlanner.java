@@ -25,6 +25,11 @@ final class AreaPlanner {
     private static AreaPlanner selected;
     private static int clock;
     static boolean used;
+    private static boolean selectHint, keyReady;
+    private static ClientLevel hintLevel;
+    private static int checkHintAt;
+    static boolean showSelectHint() { return selectHint; }
+    static boolean keyReady() { return keyReady; }
     private final ClientLevel level;
     private final BlockPos anchor;
     private final LinkedHashSet<BlockPos> memory = new LinkedHashSet<>();
@@ -53,6 +58,14 @@ final class AreaPlanner {
         selected.cancel(); selected.display = null; selected.eye = null; selected.refreshAt = clock;
     }
 
+    static void settingsChanged() {
+        hintLevel=null;
+        if(!SpongePlanner.SETTINGS.enabled) { clear(); return; }
+        if(selected==null) return;
+        if(!SpongePlanner.SETTINGS.showDivider) selected.divider=null;
+        selected.guide=null; invalidate();
+    }
+
     static void clear() {
         if (selected != null) selected.cancel();
         selected = null;
@@ -67,9 +80,11 @@ final class AreaPlanner {
         clock++;
         if (selected != null && (mc.level != selected.level || mc.player == null || !mc.player.isAlive()
                 || !SpongePlanner.SETTINGS.enabled || mc.player.distanceToSqr(Vec3.atCenterOf(selected.anchor)) > 32*32)) clear();
-        boolean active = SpongePlanner.active(mc) && SpongePlanner.SETTINGS.opacity > 0;
+        boolean active=SpongePlanner.active(mc);
+        keyReady=(active || selected!=null) && SpongePlanner.usableKey(mc,SpongePlanner.areaKey);
         while (SpongePlanner.areaKey.consumeClick()) {
-            if (mc.gui.screen() != null || mc.player == null) continue;
+            if (mc.gui.screen()!=null || mc.player==null || mc.gui.hud.isHidden()) continue;
+            if (!keyReady) { if (active || selected!=null) SpongePlanner.warnKey(mc); continue; }
             if (selected != null) {
                 if ((active || selected.guide!=null) && mc.player.isShiftKeyDown()) {
                     if (selected.divider != null) { selected.divider = null; invalidate(); }
@@ -83,7 +98,16 @@ final class AreaPlanner {
                 else mc.player.sendSystemMessage(SpongePlanner.text("area.aim_water"));
             }
         }
-        if (selected == null) return false;
+        if (selected==null) {
+            if (!active || used || !keyReady || !SpongePlanner.SETTINGS.showLabel) { selectHint=false; hintLevel=null; }
+            else if (mc.level!=hintLevel || clock>=checkHintAt) {
+                // The long survey ray can find water outside normal placement range. Only
+                // sample it while the initial hint can actually be displayed.
+                hintLevel=mc.level; checkHintAt=clock+5; selectHint=aimAtWater(mc)!=null;
+            }
+            return false;
+        }
+        selectHint=false; hintLevel=null;
         if (!active) {
             // Keep the actual wall guide visible while the player is holding building blocks.
             // No placement candidates or sponge actions are needed in this mode.
@@ -104,7 +128,7 @@ final class AreaPlanner {
     }
 
     private boolean canBuildGuide(Minecraft mc) {
-        if (divider==null || mc.gui.screen()!=null || SpongePlanner.SETTINGS.opacity<=0
+        if (divider==null || mc.gui.screen()!=null || mc.gui.hud.isHidden() || SpongePlanner.SETTINGS.opacity<=0
                 || mc.getCameraEntity()!=mc.player || mc.player.isSpectator() || !mc.player.mayBuild()) return false;
         var held=mc.player.getMainHandItem();
         if (held.isEmpty()) held=mc.player.getOffhandItem();
@@ -168,13 +192,16 @@ final class AreaPlanner {
                 // to the same job. A solid new partition is not a passage. Choosing a trial
                 // divider deliberately narrows the job to its seed side.
                 var old=new ArrayList<>(memory);
-                memory.clear(); memory.add(anchor); memory.addAll(display.pocket());
+                memory.clear();
+                if(!display.survey().sealed().contains(anchor)) memory.add(anchor);
+                memory.addAll(display.pocket());
                 if (display.modeled()==null) {
                     memory.addAll(display.survey().bridges());
+                    memory.addAll(display.survey().unseenHistory());
                     // A wall that blocks the current view isn't evidence that remembered water is gone.
                     if (display.partial()) for (var p:old) {
                         if (memory.size()>=WaterSurvey.CAP*2) break;
-                        memory.add(p);
+                        if (!display.survey().sealed().contains(p)) memory.add(p);
                     }
                 }
 

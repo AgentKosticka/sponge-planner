@@ -30,7 +30,7 @@ import java.util.Map;
 /** A separate mod, run only in a new disposable integrated world, never on a remote server. */
 public final class GameProbe implements ClientModInitializer {
     static int marks, waterMarks, observedAlpha;
-    public static boolean countsVisible;
+    public static boolean countsVisible, areaHintVisible;
     public static String aimHint;
     Object lastObstructedScan;
     int freshScans;

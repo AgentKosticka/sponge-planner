@@ -14,6 +14,12 @@ abstract class HudProbe {
     @Inject(method = "centeredText(Lnet/minecraft/client/gui/Font;Lnet/minecraft/network/chat/Component;III)V", at = @At("HEAD"))
     private void label(Font font, Component label, int x, int y, int color, CallbackInfo info) {
         String text = label.getString();
+        if(text.endsWith(": survey this water")) {
+            GameProbe.areaHintVisible=true;
+            var gui=(GuiGraphicsExtractor)(Object)this;
+            if(x-font.width(label)/2<0 || x+(font.width(label)+1)/2>gui.guiWidth() || y<0 || y+font.lineHeight>gui.guiHeight())
+                throw new AssertionError("clipped long-range survey hint");
+        }
         if (!text.startsWith("Aim ") && !text.contains(" drained · refill edges: ")) return;
         var gui = (GuiGraphicsExtractor)(Object)this;
         if (x - font.width(label) / 2 < 0 || x + (font.width(label) + 1) / 2 > gui.guiWidth()
