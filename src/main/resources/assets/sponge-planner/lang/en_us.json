@@ -45,7 +45,7 @@
   "sponge-planner.area.move": "Move closer to yellow",
   "sponge-planner.area.aimed": "Placement lined up",
   "sponge-planner.area.count": "%s to drain",
-  "sponge-planner.area.route_count": "%s placements · %s blocks not covered",
+  "sponge-planner.area.route_count": "Placements: %s · outside route: %s",
   "sponge-planner.area.wall": "Build the orange wall first: %s blocks",
   "sponge-planner.area.open": "Water continues beyond the survey",
   "sponge-planner.area.before_refill": "Later steps assume no refill",
@@ -60,5 +60,7 @@
   "sponge-planner.area.wall_hidden": "Wall positions out of sight: %s",
   "sponge-planner.area.building": "Build the marked divider",
   "sponge-planner.area.wall_done": "Wall in place. Switch back to a dry sponge.",
-  "sponge-planner.area.turn": "Turn toward yellow"
+  "sponge-planner.area.turn": "Turn toward yellow",
+  "sponge-planner.area.pockets": "Water in %s pockets: %s blocks",
+  "sponge-planner.area.sneak": "Sneak to place here"
 }

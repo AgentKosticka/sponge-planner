@@ -144,7 +144,11 @@ public final class SpongePlanner implements ClientModInitializer {
     static BlockPos placement(Minecraft mc, BlockHitResult hit, boolean requireReach) {
         var hand = hand(mc);
         if (hand == null || !mc.level.hasChunkAt(hit.getBlockPos()) || !mc.level.hasChunkAt(hit.getBlockPos().relative(hit.getDirection()))) return null;
-        var ctx = new BlockPlaceContext(mc.player, hand, mc.player.getItemInHand(hand), hit);
+        var held=mc.player.getItemInHand(hand);
+        if (hit.isWorldBorderHit() || mc.player.getCooldowns().isOnCooldown(held)
+                || !mc.level.mayInteract(mc.player,hit.getBlockPos())
+                || !mc.player.mayUseItemAt(hit.getBlockPos().relative(hit.getDirection()),hit.getDirection(),held)) return null;
+        var ctx = new BlockPlaceContext(mc.player,hand,held,hit);
         var p = ctx.getClickedPos().immutable();
         if (mc.level.isOutsideBuildHeight(p) || !mc.level.getWorldBorder().isWithinBounds(p)
                 || requireReach && !mc.player.isWithinBlockInteractionRange(p, 0) || !ctx.canPlace()

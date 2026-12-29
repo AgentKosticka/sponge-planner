@@ -120,16 +120,20 @@ final class AreaOverlay {
             rows.add(row(MINT,"area.clear",key));
         } else {
             boolean trial = r.modeled()!=null;
-            rows.add(row(trial?AMBER:SEA,trial?"area.hypothetical":"area.header",r.pocket().size()));
+            if(!trial && r.pockets()>1) rows.add(row(SEA,"area.pockets",r.pockets(),r.pocket().size()));
+            else rows.add(row(trial?AMBER:SEA,trial?"area.hypothetical":"area.header",r.pocket().size()));
             if (trial) rows.add(row(AMBER,r.modeled().blocks().size()==1?"area.wall_one":"area.wall",r.modeled().blocks().size()));
             if (r.pocket().isEmpty()) rows.add(row(CHALK,r.partial()?"area.lost":"area.dry"));
             else if (r.steps().isEmpty()) rows.add(row(AMBER,"area.reposition"));
             else {
                 var next = r.steps().getFirst(); var nextPos = next.spot().pos();
                 String action;
-                if (trial) action = "area.after";
-                else if (!mc.player.isWithinBlockInteractionRange(nextPos,0) || !next.spot().inReach()) action = "area.move";
-                else if (AreaPlanner.aimingAtNext(mc,nextPos)) action = "area.aimed";
+                var aim=AreaPlanner.aimStatus(mc,nextPos);
+                if (trial) action="area.after";
+                else if (aim==AreaPlanner.Aim.SNEAK) action="area.sneak";
+                else if (aim==AreaPlanner.Aim.READY) action="area.aimed";
+                else if (!mc.player.isWithinBlockInteractionRange(nextPos,0) || mc.player.getEyePosition().distanceToSqr(next.spot().hit())
+                        > Math.pow(mc.player.blockInteractionRange(),2)+1e-5) action="area.move";
                 else {
                     var camera = mc.gameRenderer.mainCamera();
                     var dir = next.spot().hit().subtract(camera.position()).toVector3f();

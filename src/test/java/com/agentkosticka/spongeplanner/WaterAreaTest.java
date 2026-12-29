@@ -125,4 +125,34 @@ final class WaterAreaTest {
         var r=DrainRoute.plan(room(wet),choices,Map.of(),null);
         assertEquals(1,r.steps().size()); assertEquals(49,r.steps().getFirst().removed());
     }
+
+    @Test void splitWaterStaysSelectedButAFreshStoneWallSeparatesItsFarSide() {
+        var originals=new ArrayList<BlockPos>(); for(int x=-9;x<=9;x++)originals.add(O.east(x));
+        originals.sort(Comparator.comparingDouble(O::distSqr));
+        Set<BlockPos> water=new HashSet<>(); for(var p:originals)if(Math.abs(p.getX())>6)water.add(p);
+        var unknown=O.above(2); // A puddle outside the original drain must not appear through dry ground.
+        var fake=(Function<BlockPos,SpongeSearch.Cell>)p->water.contains(p)||p.equals(unknown)?OPEN_WATER:DRY;
+        var split=new WaterSurvey(O,16,WaterSurvey.CAP,originals,fake,originals::contains);
+        while(split.result()==null)split.advance(4);
+        var mapped=split.result(); assertEquals(water,mapped.water()); assertEquals(13,mapped.bridges().size());
+        var route=route(mapped); assertEquals(2,route.pockets()); assertNull(route.suggestion());
+        assertEquals(2,route.steps().size()); assertEquals(0,route.unplanned());
+        var wall=new WaterSurvey(O,16,WaterSurvey.CAP,originals,fake,p->originals.contains(p)&&!p.equals(O.east(4)));
+        while(wall.result()==null)wall.advance(4);
+        assertEquals(water.stream().filter(p->p.getX()<0).collect(java.util.stream.Collectors.toSet()),wall.result().water());
+        assertFalse(wall.result().bridges().contains(O.east(4)));
+    }
+
+    @Test void invisibleDryGapDoesNotRevealThePoolBeyondIt() {
+        List<BlockPos> past=List.of(O,O.east(),O.east(2),O.east(3));
+        var s=new WaterSurvey(O,8,50,past,p->p.equals(O.east())?UNKNOWN:p.equals(O.east(3))?OPEN_WATER:DRY,past::contains);
+        while(s.result()==null)s.advance(2);
+        assertTrue(s.result().water().isEmpty()); assertTrue(route(s.result()).partial());
+    }
+
+    @Test void togglesAndMenusCanConsumeTheNormalClickWithoutCallingThem() {
+        assertTrue(SpongeClick.mightUse(net.minecraft.world.level.block.BarrelBlock.class));
+        assertTrue(SpongeClick.mightUse(net.minecraft.world.level.block.TrapDoorBlock.class));
+        assertFalse(SpongeClick.mightUse(net.minecraft.world.level.block.Block.class));
+    }
 }

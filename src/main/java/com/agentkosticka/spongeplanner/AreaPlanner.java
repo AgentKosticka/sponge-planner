@@ -89,6 +89,7 @@ final class AreaPlanner {
             // No placement candidates or sponge actions are needed in this mode.
             if (selected.canBuildGuide(mc)) {
                 if (selected.pending!=null || selected.capture!=null) selected.cancel();
+                selected.display=null; selected.last=null;
                 selected.eye=null; selected.refreshAt=clock;
                 if (selected.guide==null || clock%3==0) selected.measureWall(mc);
                 return true;
@@ -163,11 +164,20 @@ final class AreaPlanner {
                 display = pending.get();
                 // Once the real wall divides the pool, the ordinary survey already describes the seed side.
                 if (divider != null && display.modeled() == null) divider = null;
-                if (!display.pocket().isEmpty()) {
-                    // A wall the player just built splits the old selection. Don't jump over it
-                    // and start counting the other room when the near room dries.
-                    memory.clear(); memory.add(anchor); memory.addAll(display.pocket());
+                // Keep dry passage cells: one sponge can leave two distant pools belonging
+                // to the same job. A solid new partition is not a passage. Choosing a trial
+                // divider deliberately narrows the job to its seed side.
+                var old=new ArrayList<>(memory);
+                memory.clear(); memory.add(anchor); memory.addAll(display.pocket());
+                if (display.modeled()==null) {
+                    memory.addAll(display.survey().bridges());
+                    // A wall that blocks the current view isn't evidence that remembered water is gone.
+                    if (display.partial()) for (var p:old) {
+                        if (memory.size()>=WaterSurvey.CAP*2) break;
+                        memory.add(p);
+                    }
                 }
+
             } catch (CancellationException ignored) {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt(); clear(); return;
@@ -205,7 +215,7 @@ final class AreaPlanner {
         Capture(Minecraft mc, BlockPos anchor, List<BlockPos> seeds, Vec3 eye) {
             this.eye = eye;
             visible = new VisibleWater(mc.level, mc.player, eye, true);
-            survey = new WaterSurvey(anchor,SpongePlanner.SETTINGS.areaRadius,WaterSurvey.CAP,seeds,visible);
+            survey = new WaterSurvey(anchor,SpongePlanner.SETTINGS.areaRadius,WaterSurvey.CAP,seeds,visible,visible::dryPassage);
         }
 
         boolean advance(Minecraft mc) {
@@ -274,8 +284,11 @@ final class AreaPlanner {
         return null;
     }
 
-    static boolean aimingAtNext(Minecraft mc, BlockPos next) {
-        return mc.hitResult instanceof BlockHitResult h && h.getType() == HitResult.Type.BLOCK
-                && next.equals(SpongePlanner.placement(mc,h,true));
+    enum Aim { AWAY, SNEAK, READY }
+    static Aim aimStatus(Minecraft mc,BlockPos next) {
+        if (!(mc.hitResult instanceof BlockHitResult h) || h.getType()!=HitResult.Type.BLOCK
+                || !next.equals(SpongePlanner.placement(mc,h,true))) return Aim.AWAY;
+        return SpongeClick.shouldSneak(mc,h.getBlockPos()) ? Aim.SNEAK : Aim.READY;
     }
+    static boolean aimingAtNext(Minecraft mc,BlockPos next) { return aimStatus(mc,next)==Aim.READY; }
 }

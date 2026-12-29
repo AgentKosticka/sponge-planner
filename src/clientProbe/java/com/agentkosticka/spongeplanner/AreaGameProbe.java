@@ -42,6 +42,7 @@ final class AreaGameProbe {
                 var sp=server.getPlayerList().getPlayer(id); var level=sp.level();
                 var o=new BlockPos(Integer.getInteger("sponge.fixtureX",-8),sp.blockPosition().getY()+24,Integer.getInteger("sponge.fixtureZ",0));
                 validateRoute(level,o.above(18));
+                validateSplit(level,o.above(30));
                 createRefillFixture(level,o.north(12).above(9));
                 for (int x=-4;x<=15;x++) for (int z=-4;z<=4;z++) {
                     var p=o.offset(x,0,z);
@@ -79,11 +80,15 @@ final class AreaGameProbe {
         var r=AreaPlanner.result();
         if (tick % 60 == 0) System.out.printf("AREA phase=%d t=%d selected=%b pocket=%s open=%s suggestion=%s moves=%s%n",phase,tick,AreaPlanner.selected(),
                 r==null?"-":r.pocket().size(),r==null?"-":r.open(),r==null?"-":r.suggestion(),r==null?"-":r.steps().size());
+        if (phase==4 && tick>changed+5 && mc.player.getMainHandItem().is(Items.PRISMARINE) && tick%8==0)
+            click(mc.options.keyHotbarSlots[0]);
         if (phase<=3) aim(mc,Vec3.atCenterOf(origin));
         if (phase==0 && tick>46 && mc.player.getMainHandItem().is(Items.SPONGE)) {
             click(SpongePlanner.areaKey); phase=1; changed=tick;
         } else if (phase==1 && r!=null && r.suggestion()!=null && tick>changed+7) {
-            if (++stable < 10) return; stable=0;
+            if (!mc.levelRenderer.isSectionCompiledAndVisible(origin,800)
+                    || !mc.levelRenderer.isSectionCompiledAndVisible(origin.east(8),800)) return;
+            if (++stable < 30) return; stable=0;
             require(r.pocket().size()>49 && r.open(),"looked at connected sea but didn't label the survey's open limit");
             require(r.steps().size()>1 && r.refill(),"expected a provisional multi-step plan");
             expected=r.suggestion(); require(expected.blocks().size()<=2,"suggestion missed the narrow intake: "+expected);
@@ -178,12 +183,10 @@ final class AreaGameProbe {
 
     private void createRefillFixture(ServerLevel level,BlockPos o) {
         // A broad walled reservoir leaves neighboring sources after the first real sponge.
-        Set<BlockPos> pool=new HashSet<>();
         for(int x=-7;x<=7;x++) for(int z=-7;z<=7;z++) {
             var p=o.offset(x,0,z); level.setBlock(p.below(),Blocks.STONE.defaultBlockState(),2);
             boolean rim=Math.abs(x)==7 || Math.abs(z)==7;
             level.setBlock(p,(rim?Blocks.STONE:Blocks.WATER).defaultBlockState(),2);
-            if(!rim)pool.add(p);
         }
         var snap=new WaterSurvey(o,16,WaterSurvey.CAP,List.of(o),p->VisibleWater.classify(level.getBlockState(p)));
         while(snap.result()==null) snap.advance(128);
@@ -200,6 +203,38 @@ final class AreaGameProbe {
         Vec3 a=to.subtract(mc.player.getEyePosition());
         mc.player.setYRot((float)Math.toDegrees(Math.atan2(-a.x,a.z)));
         mc.player.setXRot((float)-Math.toDegrees(Math.atan2(a.y,Math.hypot(a.x,a.z))));
+    }
+
+    static void validateSplit(ServerLevel level,BlockPos o) {
+        var channel=new ArrayList<BlockPos>();
+        for(int x=-14;x<=14;x++) {
+            var p=o.east(x); level.setBlock(p.below(),Blocks.STONE.defaultBlockState(),2);
+            level.setBlock(p.north(),Blocks.STONE.defaultBlockState(),2);
+            level.setBlock(p.south(),Blocks.STONE.defaultBlockState(),2);
+            boolean end=Math.abs(x)==14;
+            level.setBlock(p,(end?Blocks.STONE:Blocks.WATER).defaultBlockState(),2);
+            if(!end) channel.add(p);
+        }
+        var previous=new LinkedHashSet<>(channel); int rounds=0;
+        level.setBlockAndUpdate(o,Blocks.SPONGE.defaultBlockState());
+        for(;rounds<6;rounds++) {
+            var seeds=new ArrayList<>(previous); seeds.sort(Comparator.comparingDouble(o::distSqr));
+            var scan=new WaterSurvey(o,16,WaterSurvey.CAP,seeds,p->VisibleWater.classify(level.getBlockState(p)),
+                    p->level.getBlockState(p).isAir() || level.getBlockState(p).is(Blocks.WET_SPONGE));
+            while(scan.result()==null)scan.advance(7);
+            var expected=new HashSet<BlockPos>();
+            for(var p:channel)if(level.getFluidState(p).is(FluidTags.WATER))expected.add(p);
+            require(expected.equals(scan.result().water()),"lost a residual pool after physical placement "+rounds);
+            if(expected.isEmpty()) break;
+            var spots=expected.stream().map(p->new DrainRoute.Spot(p,p.below(),true)).toList();
+            var plan=DrainRoute.plan(scan.result(),spots,Map.of(),null);
+            if(rounds==0) require(plan.pockets()==2,"first real sponge did not expose split-pocket fixture");
+            require(!plan.steps().isEmpty(),"no route through residual water");
+            previous.clear(); previous.add(o); previous.addAll(scan.result().bridges()); previous.addAll(plan.pocket());
+            level.setBlockAndUpdate(plan.steps().getFirst().spot().pos(),Blocks.SPONGE.defaultBlockState());
+        }
+        require(rounds>=2 && rounds<6,"failed to finish both residual pools");
+        System.out.printf("AREA VANILLA SPLIT: both physical residual pools tracked until dry across %d more sponges%n",rounds);
     }
 
     static void validateRoute(ServerLevel level,BlockPos o) {

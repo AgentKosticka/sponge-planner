@@ -60,5 +60,7 @@
   "sponge-planner.area.wall_hidden": "Pozice mimo dohled: %s",
   "sponge-planner.area.building": "Postav vyznačenou přepážku",
   "sponge-planner.area.wall_done": "Přepážka stojí. Vezmi znovu suchou houbu.",
-  "sponge-planner.area.turn": "Otoč se ke žlutému bloku"
+  "sponge-planner.area.turn": "Otoč se ke žlutému bloku",
+  "sponge-planner.area.pockets": "Počet jezírek: %s · bloků vody: %s",
+  "sponge-planner.area.sneak": "Pro položení se přikrč"
 }

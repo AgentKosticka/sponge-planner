@@ -54,6 +54,8 @@ public final class Overlay {
             var target = Vec3.atCenterOf(p.placement()).subtract(camera.position()).toVector3f();
             hint = SpongePlanner.text(aimKey(-target.dot(camera.leftVector()), target.dot(camera.upVector())));
         }
+        if (!SpongePlanner.suggestingNearby() && AreaPlanner.aimStatus(mc,p.placement())==AreaPlanner.Aim.SNEAK)
+            hint=SpongePlanner.text("area.sneak");
         if (p.partial()) {
             var partial = SpongePlanner.text("partial");
             hint = hint == null ? partial : hint.copy().append(" · ").append(partial);

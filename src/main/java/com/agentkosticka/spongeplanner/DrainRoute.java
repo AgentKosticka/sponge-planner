@@ -21,12 +21,13 @@ final class DrainRoute {
     record Divider(boolean xAxis, int at, Set<BlockPos> blocks) {}
     record Line(boolean alongX, int across, int from, int to, double y, boolean open) {}
     record Result(WaterSurvey.MapView survey, Set<BlockPos> pocket, List<Step> steps, int unplanned,
-                  Divider suggestion, Divider modeled, boolean partial, boolean open, boolean refill, List<Line> lines, List<DrainShape.Face> faces) {}
+                  Divider suggestion, Divider modeled, boolean partial, boolean open, boolean refill, int pockets, List<Line> lines, List<DrainShape.Face> faces) {}
     private record Split(Divider wall, Set<BlockPos> pocket) {}
     private record Lane(boolean xAxis, int across, double y, boolean open) {}
 
     static Result plan(WaterSurvey.MapView map, List<Spot> placements, Map<BlockPos, Float> heights, Divider proposed) {
-        Split split = proposed == null ? null : split(map, proposed.xAxis, proposed.at);
+        int pockets=components(map.water());
+        Split split = proposed == null || pockets!=1 ? null : split(map, proposed.xAxis, proposed.at);
         Set<BlockPos> pocket = split == null ? map.water() : split.pocket;
         Set<BlockPos> wall = split == null ? Set.of() : split.wall.blocks;
         Set<BlockPos> remaining = new HashSet<>(pocket);
@@ -64,13 +65,27 @@ final class DrainRoute {
             refill |= !best.drain.edges().isEmpty() || best.drain.uncertainEdges() > 0;
         }
         boolean partial = map.seed() == null || !Collections.disjoint(pocket, map.blind())
-                || pocket.isEmpty() && !map.blind().isEmpty();
+                || !Collections.disjoint(map.bridges(),map.blind()) || pocket.isEmpty() && !map.blind().isEmpty();
         Divider suggestion = null;
-        if (split == null && (open || !steps.isEmpty() && (steps.size() > 1 || !remaining.isEmpty()) || steps.isEmpty() && pocket.size() > 64))
+        if (pockets==1 && split == null && (open || !steps.isEmpty() && (steps.size() > 1 || !remaining.isEmpty()) || steps.isEmpty() && pocket.size() > 64))
             suggestion = suggest(map);
         return new Result(map, pocket, List.copyOf(steps), remaining.size(), suggestion,
-                split == null ? null : split.wall, partial, open, refill, outline(pocket, map.open(), heights),
+                split == null ? null : split.wall, partial, open, refill, split==null?pockets:1, outline(pocket, map.open(), heights),
                 steps.isEmpty() ? List.of() : DrainShape.mesh(steps.getFirst().drain(),pocket,heights));
+    }
+
+    private static int components(Set<BlockPos> water) {
+        var todo=new HashSet<>(water); var queue=new ArrayDeque<BlockPos>(); int count=0;
+        while(!todo.isEmpty()) {
+            var start=todo.iterator().next(); todo.remove(start); queue.add(start); count++;
+            while(!queue.isEmpty()) {
+                var p=queue.removeFirst();
+                for(var side:SIDES) {
+                    var n=p.relative(side); if(todo.remove(n)) queue.addLast(n);
+                }
+            }
+        }
+        return count;
     }
 
     private static boolean better(Step a, Step b, boolean first, int complete) {

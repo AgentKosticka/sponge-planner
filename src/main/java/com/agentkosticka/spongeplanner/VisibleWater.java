@@ -46,6 +46,14 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
 
     Map<BlockPos,Float> heights() { return heights; }
 
+    boolean dryPassage(BlockPos p) {
+        // Called only for a currently visible dry cell that used to be water in this area.
+        var state=level.getBlockState(p);
+        if (!state.getFluidState().isEmpty()) return false;
+        return state.isAir() || state.is(Blocks.SPONGE) || state.is(Blocks.WET_SPONGE)
+                || state.getCollisionShape(level,p).isEmpty();
+    }
+
     static boolean canSee(ClientLevel level, LocalPlayer player, Vec3 eye, BlockPos p) {
         Vec3 end = Vec3.atCenterOf(p);
         if (!loaded(level, eye, end)) return false;
