@@ -15,6 +15,12 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(GuiGraphicsExtractor.class)
 abstract class HudProbe {
+    @Inject(method="fill(IIIII)V",at=@At("HEAD"))
+    private void tracer(int x,int y,int right,int bottom,int color,CallbackInfo info){
+        if((color&0xffffff)==0xffdf36 && x==7 && y==0 && bottom==1 && right>9)
+            com.agentkosticka.spongeplanner.DividerGameProbe.traced=true;
+    }
+
     @Inject(method="text(Lnet/minecraft/client/gui/Font;Lnet/minecraft/util/FormattedCharSequence;IIIZ)V",at=@At("HEAD"))
     private void routeCount(Font font,FormattedCharSequence words,int x,int y,int color,boolean shadow,CallbackInfo info) {
         if(!Boolean.getBoolean("sponge.routeProbe")&&!Boolean.getBoolean("sponge.areaProbe")&&!Boolean.getBoolean("sponge.drainageProbe")&&!Boolean.getBoolean("sponge.capProbe")) return;

@@ -132,6 +132,7 @@ final class AreaOverlay {
             if(slot!=null) reticle(mc,gui,Vec3.atCenterOf(slot),AMBER);
         } else if (r!=null && !r.steps().isEmpty()) {
             var spot=r.steps().getFirst().spot(); var eye=mc.player.getEyePosition();
+            tracer(mc,gui,Vec3.atCenterOf(spot.pos()));
             if (VisibleWater.loaded(mc.level,eye,spot.hit())) {
                 var hit=mc.level.clip(new net.minecraft.world.level.ClipContext(eye,spot.hit(),
                         net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,mc.player));
@@ -160,6 +161,33 @@ final class AreaOverlay {
         if(point.subtract(camera.position()).toVector3f().dot(camera.forwardVector())<=0) return null;
         var ndc=mc.gameRenderer.projectPointToScreen(point);
         return Double.isFinite(ndc.x) && Double.isFinite(ndc.y) && Math.abs(ndc.x)<1 && Math.abs(ndc.y)<1 ? ndc : null;
+    }
+
+    private static void tracer(Minecraft mc,GuiGraphicsExtractor gui,Vec3 target){
+        var camera=mc.gameRenderer.mainCamera();
+        var delta=target.subtract(camera.position()).toVector3f();
+        float halfW=gui.guiWidth()*.5f,halfH=gui.guiHeight()*.5f;
+        boolean behind=delta.dot(camera.forwardVector())<=.001f;
+        var ndc=behind?null:mc.gameRenderer.projectPointToScreen(target);
+        double dx=behind?-delta.dot(camera.leftVector()):ndc.x*halfW;
+        double dy=behind?-delta.dot(camera.upVector()):-ndc.y*halfH;
+        if(!Double.isFinite(dx)||!Double.isFinite(dy))return;
+        if(behind && Math.hypot(dx,dy)<.001)dx=1;
+        double edge=Math.max(Math.abs(dx)/Math.max(1,halfW-6),Math.abs(dy)/Math.max(1,halfH-6));
+        if(behind || edge>1){dx/=edge;dy/=edge;}
+        int length=(int)Math.round(Math.hypot(dx,dy));
+        if(length<=9)return;
+        var pose=gui.pose();
+        pose.pushMatrix();
+        try{
+            pose.translate(halfW,halfH);
+            pose.rotate((float)Math.atan2(dy,dx));
+            pose.translate(0,-.5f);
+            int alpha=Math.min(255,SpongePlanner.SETTINGS.opacity*4);
+            gui.fill(7,-1,length,2,color(0x291e00,alpha/2));
+            gui.fill(7,0,length,1,color(0xffdf36,alpha));
+            gui.fill(length-2,-1,length+1,2,color(0xffdf36,alpha));
+        }finally{pose.popMatrix();}
     }
 
     private static void reticle(Minecraft mc,GuiGraphicsExtractor gui,Vec3 point,int rgb) {

@@ -55,6 +55,9 @@ final class AreaPlanner {
     private Map<BlockPos,VerifiedSpot> spots=Map.of();
     private Capture capture;
     private Future<DrainRoute.Result> pending;
+    private int consumedPreview;
+    private boolean reconcileAtEnd;
+    private final Set<BlockPos> confirmedUpdates=new HashSet<>();
     private java.util.concurrent.atomic.AtomicReference<DrainRoute.Result> preview;
     private boolean wallsEnabled=SpongePlanner.SETTINGS.showDivider;
     private DrainRoute.Result display;
@@ -116,7 +119,12 @@ final class AreaPlanner {
     static void serverBlock(ClientLevel level,BlockPos pos,net.minecraft.world.level.block.state.BlockState state){
         var a=selected;
         if(a==null||a.level!=level||a.display==null||a.display.modeled()!=null||a.display.steps().isEmpty())return;
-        if(!a.display.steps().getFirst().spot().pos().equals(pos))return;
+        if(!a.display.steps().getFirst().spot().pos().equals(pos)) {
+            if(state.is(net.minecraft.world.level.block.Blocks.WET_SPONGE)
+                    && a.display.steps().stream().anyMatch(s->s.spot().pos().equals(pos)))
+                a.confirmedUpdates.add(pos.immutable());
+            return;
+        }
         if(state.is(net.minecraft.world.level.block.Blocks.SPONGE)||state.is(net.minecraft.world.level.block.Blocks.WET_SPONGE)){
             a.serverConfirmed=pos.immutable();a.changes.note(pos);
         }
@@ -172,6 +180,7 @@ final class AreaPlanner {
         boolean walls=SpongePlanner.SETTINGS.showDivider;
         var eye=Minecraft.getInstance().player.getEyePosition();
         var drainage=snapshot.drainage().withRenewal(renewal);
+        consumedPreview=0;
         var progress=new java.util.concurrent.atomic.AtomicReference<DrainRoute.Result>();
         preview=virtual==null && display==null && snapshot.map().water().size()>1536?progress:null;
         boolean publish=preview!=null;
@@ -330,6 +339,11 @@ final class AreaPlanner {
             recheckAt=clock+2;
         }
         consumePlacement();
+        while(display!=null && !display.steps().isEmpty()
+                && confirmedUpdates.remove(display.steps().getFirst().spot().pos())){
+            serverConfirmed=display.steps().getFirst().spot().pos();
+            consumePlacement();
+        }
         if(dryAwait!=null&&clock>=dryConfirmUntil){dryAwait=null;requestSurvey(true);}
         // Server updates for one placement can span several packets.
         if(!deltas.isEmpty() && (clock>=deltaAt+7||clock>=deltaStart+24)) {
@@ -354,14 +368,17 @@ final class AreaPlanner {
         if(preview!=null && pending!=null && !pending.isDone()){
             var latest=preview.getAndSet(null);
             if(latest!=null){
-                display=latest;
+                display=remainingPreview(latest);
                 memory.addAll(latest.pocket());
             }
         }
         if (pending != null && pending.isDone()) {
             preview=null;
             try {
-                display = pending.get(); projected=false; clearExpected();
+                display = remainingPreview(pending.get());
+                if(consumedPreview==0){projected=false; clearExpected();}
+                else if(display.steps().isEmpty() && display.unplanned()>0)requestSurvey(true);
+                consumedPreview=0;
                 completeAt=0;
                 if(automatic()!=null)measureWall(mc);
                 // Keep both sides in memory during a divider preview.
@@ -406,8 +423,15 @@ final class AreaPlanner {
         }
     }
 
+    private DrainRoute.Result remainingPreview(DrainRoute.Result route) {
+        for(int i=0;i<consumedPreview && !route.steps().isEmpty();i++)
+            route=DrainRoute.advance(route,last.heights());
+        return route;
+    }
+
     private final Set<BlockPos> confirmedSponges=new HashSet<>();
     private void clearExpected() {
+        reconcileAtEnd=false;confirmedUpdates.clear();
         expectedWater.clear();verifyWater.clear();verifyMismatch.clear();confirmedSponges.clear();
         settleUntil=0;verifyAt=0;dryAwait=null;serverConfirmed=null;dryConfirmUntil=0;
     }
@@ -430,10 +454,12 @@ final class AreaPlanner {
                 &&actual.state().is(net.minecraft.world.level.block.Blocks.SPONGE);
         if(!wet&&!dry)return;
         serverConfirmed=null;dryAwait=null;
-        // Discard work based on the previous step.
-        if(needsSurvey || capture!=null || pending!=null) {
+        // A streamed route extends the prefix already shown to the player.
+        if(preview!=null && pending!=null)consumedPreview++;
+        else if(needsSurvey || capture!=null || pending!=null){
             cancel();
-            requestSurvey(true);
+            needsSurvey=false;
+            reconcileAtEnd=true;
         }
         confirmedSponges.add(pos);
         expectedWater.putAll(step.expectedWater());verifyWater.addAll(step.expectedWater().keySet());
@@ -443,7 +469,8 @@ final class AreaPlanner {
         display=DrainRoute.advance(display,last==null?Map.of():last.heights());
         memory.addAll(display.pocket());for(var p:display.pocket())surveyChunks.add(new ChunkKey(p));
         projected=true;
-        if(display.steps().isEmpty() && display.unplanned()>0) requestSurvey(true);
+        if(display.steps().isEmpty() && pending==null && (display.unplanned()>0 || reconcileAtEnd))
+            requestSurvey(true);
     }
 
     private boolean accept(BlockPos p,Delta d) {
@@ -454,6 +481,16 @@ final class AreaPlanner {
             dryAwait=p;dryConfirmUntil=clock+40;return true;
         }
         if(before==null||!after.fluidChange(before))return false;
+        // Fluid updates can extend beyond the predicted sponge footprint.
+        // Keep the remaining order while the next site is still usable.
+        if(projected && display!=null && !display.steps().isEmpty() && memory.contains(p)){
+            expectedWater.putIfAbsent(p,display.waterCodes().getOrDefault(p,0));
+            verifyWater.add(p);
+            verifyMismatch.remove(p);
+            settleUntil=Math.max(settleUntil,clock+25);
+            verifyAt=settleUntil;
+            return true;
+        }
         Integer expected=expectedWater.get(p);
         if(projected&&expected!=null) {
             if(verifyWater.contains(p)||clock<settleUntil) {
@@ -487,6 +524,14 @@ final class AreaPlanner {
                 int grace=actual==8?60:100;
                 if(mismatch.checks()>=3&&clock-mismatch.first()>=grace){
                     if(Boolean.getBoolean("sponge.traceRoute"))System.out.println("SPONGE DIVERGED "+clock+" "+p+" actual="+actual+" predicted="+expectedWater.get(p));
+                    if(display!=null && !display.steps().isEmpty()){
+                        var next=display.steps().getFirst().spot();
+                        if(!next.midair() || !next.pos().equals(p) || actual>0){
+                            reconcileAtEnd=true;
+                            verifyWater.remove(p);verifyMismatch.remove(p);
+                            continue;
+                        }
+                    }
                     requestSurvey(true);return;
                 }
                 verifyWater.remove(p);verifyWater.add(p);continue;

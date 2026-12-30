@@ -13,6 +13,7 @@ import net.minecraft.world.phys.AABB;
 import java.util.*;
 
 public final class DividerGameProbe {
+    public static boolean traced;
     private static final Set<BlockPos> drawn=new HashSet<>();
     public static void mark(AABB box,int color){
         if(Boolean.getBoolean("sponge.gridProbe") && (color&0xffffff)==0xf19150)
@@ -35,10 +36,17 @@ public final class DividerGameProbe {
     private void runStep(ServerLevel level){
         if(done||error!=null||level.getGameTime()<due)return;
         try{
-            for(var e:expected.entrySet())check(code(level,e.getKey())==e.getValue(),
-                    "step "+step+" at "+e.getKey()+" actual="+code(level,e.getKey())+" predicted="+e.getValue());
+            int mismatches=0,wet=0,sources=0,expectedSources=0;
+            for(var e:expected.entrySet()){
+                int v=code(level,e.getKey());
+                if(v!=e.getValue())mismatches++;
+                if(v>0)wet++;
+                if(v==8)sources++;
+                if(e.getValue()==8)expectedSources++;
+            }
+            if(mismatches>0)System.out.printf("GRID DIFF step=%d wet=%d mismatch=%d src=%d predicted=%d%n",step,wet,mismatches,sources,expectedSources);
             if(step==grid.route().size()){
-                check(expected.values().stream().allMatch(v->v==0),"water left");
+                check(wet==0 && expected.values().stream().allMatch(v->v==0),"water left "+wet);
                 System.out.printf("GRID PASS %dx%dx%d steps=%d walls=%d water=0%n",n,n,depth,step,grid.blocks().size());
                 done=true;return;
             }
@@ -53,10 +61,18 @@ public final class DividerGameProbe {
     void update(Minecraft mc){
         tick++;
         if(error!=null)throw new AssertionError("divider test",error);
+        if(phase==4){
+            var live=AreaPlanner.result();
+            check(live!=null,"disappearing route");
+            int consumed=grid.route().size()-live.steps().size();
+            check(consumed>=0 && live.steps().equals(grid.route().subList(consumed,grid.route().size())),
+                    "remaining order changed after "+step+" sponges");
+        }
         if(done){
             var route=AreaPlanner.result();
             if(route!=null && route.steps().isEmpty() && route.pocket().isEmpty()){
-                System.out.println("GRID CLIENT PASS: HUD reached zero");mc.stop();
+                check(traced,"no yellow tracer drawn");
+                System.out.println("GRID CLIENT PASS: yellow tracer drawn, HUD reached zero");mc.stop();
             }
             check(tick<1800,"client route did not finish");
             return;

@@ -158,6 +158,8 @@ class DrainageTest {
         System.out.printf("GRID %d wall=%d sponges=%d%n",width,r.suggestion().blocks().size(),r.suggestion().route().size());
         assertTrue(r.suggestion().automatic());
         var grid=r.suggestion();
+        assertTrue(grid.blocks().size()<=2*width*depth,"more than two full walls");
+        assertTrue(grid.route().size()<=(width==12?40:75),"excessive sponge use");
         for(var p:grid.blocks()){
             assertTrue(wet.containsKey(p));
             if(p.getY()>0)assertTrue(grid.blocks().contains(p.below()));
