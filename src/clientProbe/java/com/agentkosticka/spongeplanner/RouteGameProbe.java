@@ -96,7 +96,10 @@ public final class RouteGameProbe {
             if(tick>80 && mc.player.getMainHandItem().is(Items.SPONGE) && AreaPlanner.showSelectHint()) { click(SpongePlanner.areaKey); phase=1; changed=tick; }
         } else if(phase==1 && r!=null) {
             require(r.pocket().size()>=(2*HALF+1)*(2*HALF+1)-21,"big pool survey incomplete: "+r.pocket().size());
-            System.out.printf("ROUTE SURVEY: %d cells, %d steps, %d unplanned, %d ticks, %d full surveys%n",r.pocket().size(),r.steps().size(),r.unplanned(),tick-changed,AreaPlanner.surveyCount());
+            var surveyData=AreaPlanner.surveyedData();
+            long missingFloors=r.survey().water().stream().filter(w->{var c=surveyData.cells().get(w.below());return c==null||!c.known();}).count();
+            System.out.printf("ROUTE SURVEY: %d cells, %d steps, %d unplanned, %d ticks, %d full surveys, missing floors %d, partial %b%n",r.pocket().size(),r.steps().size(),r.unplanned(),tick-changed,AreaPlanner.surveyCount(),missingFloors,r.partial());
+            require(missingFloors==0,"visible prismarine floor was lost at grazing angles: "+missingFloors);
             if(PARTITION){
                 require(r.partitionRequired()&&r.unplanned()>0&&r.refill(),"renewal-enabled large pool falsely promised complete drain: "+r.steps().size()+" steps, "+r.unplanned()+" unplanned");
                 require(r.suggestion()!=null,"large source pool did not suggest a useful divider");

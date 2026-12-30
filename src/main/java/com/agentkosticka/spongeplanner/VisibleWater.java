@@ -95,11 +95,22 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
                 || state.getCollisionShape(level,p).isEmpty();
     }
 
-    static boolean canSee(ClientLevel level, LocalPlayer player, Vec3 eye, BlockPos p) {
-        Vec3 end = Vec3.atCenterOf(p);
-        if (!loaded(level, eye, end)) return false;
-        var hit = level.clip(new ClipContext(eye, end, ClipContext.Block.VISUAL, ClipContext.Fluid.NONE, player));
-        return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(p);
+    static boolean canSee(ClientLevel level,LocalPlayer player,Vec3 eye,BlockPos p) {
+        Vec3 center=Vec3.atCenterOf(p);
+        if(clear(level,player,eye,p,center))return true;
+        // A visible floor's top face can be reachable even when a grazing
+        // centre ray enters the next floor block first. Sample only faces
+        // actually exposed to this eye, exactly as the Fluid Preview survey.
+        if(eye.y>p.getY()+1&&clear(level,player,eye,p,center.add(0,.499,0)))return true;
+        if(eye.y<p.getY()&&clear(level,player,eye,p,center.add(0,-.499,0)))return true;
+        double x=eye.x-center.x,z=eye.z-center.z;
+        if(Math.abs(x)>=Math.abs(z))return Math.abs(x)>.5&&clear(level,player,eye,p,center.add(Math.copySign(.499,x),0,0));
+        return Math.abs(z)>.5&&clear(level,player,eye,p,center.add(0,0,Math.copySign(.499,z)));
+    }
+    private static boolean clear(ClientLevel level,LocalPlayer player,Vec3 eye,BlockPos p,Vec3 end){
+        if(!loaded(level,eye,end))return false;
+        var hit=level.clip(new ClipContext(eye,end,ClipContext.Block.VISUAL,ClipContext.Fluid.NONE,player));
+        return hit.getType()==HitResult.Type.MISS||hit.getBlockPos().equals(p);
     }
 
     // ClientLevel.hasChunk returns true even for the placeholder empty chunk in 26.4.1.

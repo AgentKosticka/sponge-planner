@@ -98,6 +98,7 @@ final class AreaPlanner {
     static boolean refreshing() { return selected!=null && selected.display!=null && (selected.needsSurvey||selected.capture!=null||selected.pending!=null); }
     static boolean settling() { return selected!=null && selected.projected && clock<selected.settleUntil; }
     static boolean projected() { return selected!=null && selected.projected; }
+    static Drainage.Data surveyedData(){return selected==null||selected.last==null?null:selected.last.drainage();}
     static int surveyCount() { return selected==null?0:selected.surveys; }
 
     static void blockChanged(ClientLevel level,BlockPos pos) {
