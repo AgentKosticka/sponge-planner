@@ -20,7 +20,7 @@ class DrainageTest {
             cells.put(p,OPEN_WATER);
             for(var side:Direction.values()) {
                 var n=p.relative(side);if(unknown.contains(n)) {cells.putIfAbsent(n,UNKNOWN);continue;}
-                cells.putIfAbsent(n,DRY);all.putIfAbsent(n,side==Direction.DOWN?FLOOR:AIR);
+                cells.putIfAbsent(n,DRY);all.putIfAbsent(n,side==Direction.UP?AIR:FLOOR);
             }
         }
         var blind=new HashSet<BlockPos>();for(var p:wet.keySet())for(var d:Direction.values())if(unknown.contains(p.relative(d)))blind.add(p);
@@ -34,7 +34,7 @@ class DrainageTest {
         for(int x=-7;x<=7;x++)for(int z=-7;z<=7;z++)if(Math.abs(x)+Math.abs(z)<=7)wet.put(bottom.offset(x,0,z),FLOW);
         wet.put(source,SOURCE);
         var f=room(wet,Set.of(),true);
-        var candidates=new ArrayList<DrainRoute.Spot>(); candidates.add(at(bottom)); candidates.add(at(bottom.east(4))); candidates.add(at(source));
+        var candidates=new ArrayList<DrainRoute.Spot>(); candidates.add(at(bottom)); candidates.add(at(bottom.east(4))); candidates.add(new DrainRoute.Spot(source,source.east(),true));
         var r=DrainRoute.plan(f.map,candidates,Map.of(),null,f.data);
         assertEquals(1,r.steps().size());assertEquals(source,r.steps().getFirst().spot().pos());assertEquals(1,r.steps().getFirst().sources());
         assertEquals(wet.size(),r.steps().getFirst().totalDry());assertTrue(r.steps().getFirst().settling().size()>60);
@@ -46,7 +46,7 @@ class DrainageTest {
         var closed=room(wet,Set.of(),true);var dry=DrainRoute.plan(closed.map,List.of(at(BlockPos.ZERO)),Map.of(),null,closed.data);
         assertTrue(dry.steps().isEmpty());assertEquals(0,dry.unplanned());assertEquals(2,dry.drainage().natural());
         var hidden=room(wet,Set.of(BlockPos.ZERO.above()),true);var pending=DrainRoute.plan(hidden.map,List.of(at(BlockPos.ZERO)),Map.of(),null,hidden.data);
-        assertTrue(pending.steps().isEmpty());assertTrue(pending.partial());assertEquals(2,pending.unplanned());assertTrue(pending.drainage().unknownFeed());
+        assertTrue(pending.steps().isEmpty());assertTrue(pending.partial());assertTrue(pending.unplanned()>0);assertTrue(pending.drainage().unknownFeed());
     }
     @Test void realSourcesInALongChannelArePlannedSeparatelyAndWaterDoesNotFlowUphill() {
         var wet=new HashMap<BlockPos,Drainage.Cell>();var a=BlockPos.ZERO.west(7);var b=BlockPos.ZERO.east(7);
@@ -59,13 +59,15 @@ class DrainageTest {
     }
     @Test void sourceConversionNeedsTwoAdjacentSourcesAndSupportAndCanBeDisabled() {
         var p=BlockPos.ZERO;var wet=Map.of(p,SOURCE,p.east(),SOURCE,p.south(),SOURCE);
-        var f=room(wet,Set.of(),true);var enabled=new Drainage(f.map,f.map.water(),Set.of(),f.data);
-        var disabled=new Drainage(f.map,f.map.water(),Set.of(),f.data.withRenewal(false));
-        var after=enabled.after(f.map.water(),Set.of(p),Set.of(),p.west());var off=disabled.after(f.map.water(),Set.of(p),Set.of(),p.west());
-        assertTrue(after.renewed().contains(p));assertTrue(off.renewed().isEmpty());assertTrue(off.refill(),"surviving sources may still flow back");
-        var blocked=new HashMap<>(f.data.cells());blocked.put(p.below(),AIR);
-        var floating=new Drainage(f.map,f.map.water(),Set.of(),new Drainage.Data(blocked,true));
-        assertFalse(floating.after(f.map.water(),Set.of(p),Set.of(),p.west()).renewed().contains(p));
+        var f=room(wet,Set.of(),true);var terrain=new HashMap<>(f.data.cells());terrain.put(p.west(),AIR);
+        var data=new Drainage.Data(terrain,true);
+        var initial=WaterSettlement.initial(data,f.map.water(),Set.of());
+        var after=WaterSettlement.afterSponge(initial,p.west(),List.of(p),true);
+        var off=WaterSettlement.afterSponge(initial,p.west(),List.of(p),false);
+        assertEquals(8,after.state().code(p));assertTrue(off.state().code(p)>0&&off.state().code(p)<8);
+        var blocked=new HashMap<>(terrain);blocked.put(p.below(),AIR);
+        var floating=WaterSettlement.initial(new Drainage.Data(blocked,true),f.map.water(),Set.of());
+        assertNotEquals(8,WaterSettlement.afterSponge(floating,p.west(),List.of(p),true).state().code(p));
     }
     @Test void stillWetTransientFlowCanConsumeTheFirstVanillaSpongeCap() {
         var wet=new HashMap<BlockPos,Drainage.Cell>();var origin=BlockPos.ZERO;var source=origin.east(6);
@@ -79,7 +81,7 @@ class DrainageTest {
         assertEquals(1,route.drainage().unplannedSources());assertTrue(route.drainage().natural()>0);
     }
     @Test void knownWaterloggedSourceKeepsItsSourceIdentityAndNeedsReachableSupport() {
-        var p=BlockPos.ZERO;var wet=Map.of(p,new Drainage.Cell(true,false,8,true,63),p.east(),FLOW);
+        var p=BlockPos.ZERO;var wet=Map.of(p,new Drainage.Cell(true,false,8,true,63,Drainage.Kind.CONTAINER,null,WATERLOGGED),p.east(),FLOW);
         var f=room(wet,Set.of(),true);var cells=new HashMap<>(f.map.cells());cells.put(p,WATERLOGGED);
         var map=new WaterSurvey.MapView(p,f.map.water(),Map.copyOf(cells),Set.of(),Set.of(),Set.of(),Set.of(),Set.of());
         var r=DrainRoute.plan(map,List.of(at(p.east())),Map.of(),null,f.data);

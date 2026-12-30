@@ -37,6 +37,7 @@ public final class GameProbe implements ClientModInitializer {
     int freshScans;
     boolean restoring;
     volatile BlockState original;
+    final SettlementGameProbe settlement=Boolean.getBoolean("sponge.settlementProbe")?new SettlementGameProbe():null;
     final CapGameProbe cap=Boolean.getBoolean("sponge.capProbe")?new CapGameProbe():null;
     final AreaGameProbe area = Boolean.getBoolean("sponge.areaProbe") ? new AreaGameProbe() : null;
     final DrainageGameProbe drainage=Boolean.getBoolean("sponge.drainageProbe")?new DrainageGameProbe():null;
@@ -86,6 +87,7 @@ public final class GameProbe implements ClientModInitializer {
         if (!started || mc.player == null || mc.level == null || mc.gui.screen() != null) return;
         var server = mc.getSingleplayerServer();
         require(server != null, "probe may run only in its own integrated world");
+        if(settlement!=null){settlement.update(mc);return;}
         if(cap!=null){cap.update(mc);return;}
         if(drainage!=null) { drainage.update(mc); return; }
         if(route!=null) { route.update(mc); return; }

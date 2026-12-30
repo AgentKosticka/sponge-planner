@@ -42,10 +42,7 @@ public final class DrainageGameProbe {
     private record Survey(WaterSurvey.MapView map,Drainage.Data data) {}
     private static boolean wet(ServerLevel l,BlockPos p) {return l.getFluidState(p).is(FluidTags.WATER);}
     private static Drainage.Cell info(ServerLevel l,BlockPos p) {
-        var state=l.getBlockState(p);var f=state.getFluidState();boolean water=f.is(FluidTags.WATER);
-        var shape=state.getCollisionShape(l,p);int faces=0;
-        for(var d:Direction.values())if(!Shapes.mergedFaceOccludes(shape,Shapes.empty(),d))faces|=1<<d.ordinal();
-        return new Drainage.Cell(water&&f.isSource(),water&&f.isFalling(),water?f.getAmount():0,state.isSolid(),faces);
+        return WaterObservation.seen(l,p,l.getBlockState(p)).drainage();
     }
     private static Survey survey(ServerLevel l,Set<BlockPos> water,boolean renewal) {
         var cells=new HashMap<BlockPos,SpongeSearch.Cell>();var data=new HashMap<BlockPos,Drainage.Cell>();
@@ -71,8 +68,10 @@ public final class DrainageGameProbe {
         for(var p:List.of(o.east(6),o.east(7),o.east(6).south()))l.setBlockAndUpdate(p,Blocks.WATER.defaultBlockState());
         var snap=survey(l,path,renewal);var taken=immediate(snap.map,o);
         require(taken.contains(o.east(6))&&!taken.contains(o.east(7))&&!taken.contains(o.east(6).south()),"renewal geometry did not straddle sponge radius");
-        var effect=new Drainage(snap.map,path,Set.of(),snap.data).after(path,taken,Set.of(),o);
-        require(effect.renewed().contains(o.east(6))==renewal,"source conversion forecast disagrees with assumed rule");
+        var before=WaterSettlement.initial(snap.data,path,Set.of());
+        var search=new SpongeSearch(o,before::cell);while(search.result()==null)search.advance(128);
+        var effect=WaterSettlement.afterSponge(before,o,search.result().absorbed(),renewal);
+        require((effect.state().code(o.east(6))==8)==renewal,"source conversion forecast disagrees with actual rule");
         l.setBlockAndUpdate(o,Blocks.SPONGE.defaultBlockState());
         require(!wet(l,o.east(6))&&l.getFluidState(o.east(7)).isSource()&&l.getFluidState(o.east(6).south()).isSource(),"actual sponge did not remove the intended center source");
         renewOrigin=o;renewTarget=o.east(6);due=l.getGameTime()+70;

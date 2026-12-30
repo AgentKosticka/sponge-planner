@@ -50,7 +50,7 @@ class HudFeedbackTest {
         var route=sample(true,true,false,false);
         var rows=HudFeedback.areaRows(route,true,true,true,true,false,true,KEY,SHIFT,true);
         assertTrue(keys(rows).containsAll(List.of("area.projected","area.sponges_planned","area.next_drain","area.remembered","area.refill_notice","area.clear")));
-        assertFalse(keys(rows).contains("area.scanning")); assertFalse(keys(rows).contains("area.water_settling"));
+        assertFalse(keys(rows).contains("area.scanning")); assertTrue(keys(rows).contains("area.water_settling"));
         assertEquals(2,args(rows,"area.projected")[0]); assertEquals(1,args(rows,"area.sponges_planned")[0]);
         var empty=HudFeedback.areaRows(sample(false,false,false,true),false,false,true,true,false,false,KEY,SHIFT,true);
         assertTrue(keys(empty).contains("area.water_settling")); assertFalse(keys(empty).contains("area.dry"));

@@ -7,7 +7,7 @@ final class RouteDisplay {
     private RouteDisplay() {}
 
     static String countKey(DrainRoute.Result route,boolean lastSeen) {
-        return !route.open() && !route.partial() && !lastSeen && !route.refill() && route.unplanned()==0
+        return !route.open() && !route.partial() && !lastSeen && !route.partitionRequired() && (!route.refill() || !route.waterCodes().isEmpty()) && route.unplanned()==0
                 ? "area.sponges_needed" : "area.sponges_planned";
     }
 

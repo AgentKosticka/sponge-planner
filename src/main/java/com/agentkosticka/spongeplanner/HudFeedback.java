@@ -37,26 +37,29 @@ final class HudFeedback {
             if(projected) rows.add(row(trial?AMBER:SEA,trial?"area.projected_wall":"area.projected",r.pocket().size()));
             else if(!trial&&r.pockets()>1) rows.add(row(SEA,"area.pockets",r.pockets(),r.pocket().size()));
             else rows.add(row(trial?AMBER:SEA,trial?"area.hypothetical":"area.header",r.pocket().size()));
-            rows.add(row(CHALK,RouteDisplay.countKey(r,remembered||refreshing||projected),r.steps().size()));
+            if(r.steps().isEmpty()&&r.partitionRequired())rows.add(row(AMBER,"area.partition_required"));
+            else rows.add(row(CHALK,RouteDisplay.countKey(r,remembered||refreshing||projected),r.steps().size()));
             if(r.drainage()!=null) rows.add(row(CHALK,"area.sources_flows",r.drainage().sources(),r.drainage().flowing()));
             if(trial) rows.add(row(AMBER,r.modeled().blocks().size()==1?"area.wall_one":"area.wall",r.modeled().blocks().size()));
             if(r.steps().isEmpty()&&settling) rows.add(row(CHALK,"area.water_settling"));
             else if(r.pocket().isEmpty()) rows.add(row(CHALK,projected?"area.projected_dry":r.partial()?"area.lost":"area.dry"));
-            else if(r.steps().isEmpty()) {
+            else if(r.steps().isEmpty()&&!r.partitionRequired()) {
                 if(r.drainage()!=null&&r.drainage().sources()==0)
                     rows.add(row(r.unplanned()==0?CHALK:AMBER,r.unplanned()==0?"area.natural_only":"area.source_unknown"));
                 else if(r.drainage()!=null&&r.drainage().natural()>0) rows.add(row(AMBER,"area.wait_flow"));
                 else rows.add(row(AMBER,"area.reposition"));
-            } else {
+            } else if(!r.steps().isEmpty()) {
                 var next=r.steps().getFirst();
-                rows.add(row(GOLD,"area.next_drain",next.totalDry()));
+                rows.add(row(GOLD,"area.next_drain",next.totalDry(),next.sources()));
+                if(settling)rows.add(row(CHALK,"area.water_settling"));
                 if(!next.settling().isEmpty()) rows.add(row(CHALK,"area.settling",next.settling().size()));
             }
-            if(r.unplanned()>0) rows.add(row(AMBER,"area.uncovered",r.unplanned()));
+            if(r.unplanned()>0&&!r.partitionRequired()) rows.add(row(AMBER,"area.uncovered",r.unplanned()));
+            if(r.partitionRequired()&&!r.steps().isEmpty())rows.add(row(AMBER,"area.partition_remaining",r.unplanned()));
             if(r.open()) rows.add(row(AMBER,"area.open",r.survey().water().size()));
             if(remembered) rows.add(row(AMBER,"area.remembered"));
             else if(!r.open()&&r.partial()) rows.add(row(AMBER,"area.unknown_blocks"));
-            if(r.refill()) rows.add(row(AMBER,r.drainage()!=null&&r.drainage().renewalRisk()?"area.renewal_risk":"area.refill_notice"));
+            if(r.refill()&&!r.partitionRequired()) rows.add(row(AMBER,r.drainage()!=null&&r.drainage().renewalRisk()?"area.renewal_risk":"area.refill_notice"));
             if(refreshing&&!settling) rows.add(row(MINT,"area.updating"));
             if(keyReady&&(r.modeled()!=null||showDivider&&r.suggestion()!=null)) {
                 var combination=shift.copy().append("+").append(key);

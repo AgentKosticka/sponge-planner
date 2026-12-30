@@ -138,8 +138,9 @@ final class AreaOverlay {
             if(guide.unfinished().isEmpty()&&guide.unseen()==0) rows.add(row(CHALK,"area.wall_done"));
             rows.add(HudFeedback.clearRow(key,AreaPlanner.keyReady()));
         } else {
-            rows=HudFeedback.areaRows(r,AreaPlanner.remembered(),AreaPlanner.refreshing(),AreaPlanner.settling(),
-                    AreaPlanner.projected(),AreaPlanner.unavailable(),s.showDivider,key,mc.options.keyShift.getTranslatedKeyMessage(),AreaPlanner.keyReady());
+            rows=new ArrayList<>(HudFeedback.areaRows(r,AreaPlanner.remembered(),AreaPlanner.refreshing(),AreaPlanner.settling(),
+                    AreaPlanner.projected(),AreaPlanner.unavailable(),s.showDivider,key,mc.options.keyShift.getTranslatedKeyMessage(),AreaPlanner.keyReady()));
+            if(AreaPlanner.renewalAssumed()&&r!=null)rows.add(Math.max(0,rows.size()-1),row(MINT,AreaPlanner.renewalEnabled()?"area.renewal_assumed_on":"area.renewal_assumed_off"));
         }
         // A small screen-space reticle stays legible through transparent water. Ray-check
         // the intended surface each frame; never put the reticle over a solid obstruction.

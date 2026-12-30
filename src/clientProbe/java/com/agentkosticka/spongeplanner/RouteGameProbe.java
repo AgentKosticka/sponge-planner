@@ -16,6 +16,7 @@ import java.util.*;
 /** Real connected multi-site pool; observes submitted world markers and drawn HUD text. */
 public final class RouteGameProbe {
     private static final boolean ENABLED=Boolean.getBoolean("sponge.routeProbe");
+    private static final boolean PARTITION=Boolean.getBoolean("sponge.partitionProbe");
     private static final int HALF=Integer.getInteger("sponge.poolHalf",9);
     private static final int GOLD=0xffda63, CHALK=0xe9ece3;
     private static final Map<BlockPos,Integer> marks=new LinkedHashMap<>();
@@ -27,6 +28,9 @@ public final class RouteGameProbe {
     private volatile boolean placed;
     private DrainRoute.Result locked;
     private BlockPos first;
+    private Map<BlockPos,Integer> expectedStates=Map.of();
+    private volatile boolean equilibriumMatched;
+    private long waitTicks;
     private static void require(boolean valid,String message) { if(!valid) throw new AssertionError(message); }
     public static void beginFrame() { if(ENABLED) { marks.clear(); frame++; } }
     public static void mark(AABB box,int color) {
@@ -53,13 +57,22 @@ public final class RouteGameProbe {
         }
         return true;
     }
+    private static boolean matchesActual(net.minecraft.server.level.ServerLevel level,Map<BlockPos,Integer> expected){
+        for(var e:expected.entrySet()){
+            var f=level.getFluidState(e.getKey());int code=!f.is(FluidTags.WATER)?0:f.isSource()?8:f.isFalling()?9:f.getAmount();
+            if(code!=e.getValue())return false;
+        }
+        return true;
+    }
+
     void update(Minecraft mc) {
-        tick++; require(tick<1100,"route probe timed out in phase "+phase+" label="+label+" marks="+marks.size());
+        tick++; require(tick<2400,"route probe timed out in phase "+phase+" label="+label+" marks="+marks.size());
         if(error!=null) throw new AssertionError("route fixture",error);
         var server=Objects.requireNonNull(mc.getSingleplayerServer());var id=mc.player.getUUID();
         if(tick==30) server.execute(()-> {
             try {
                 var sp=server.getPlayerList().getPlayer(id); var level=sp.level();
+                level.getGameRules().set(net.minecraft.world.level.gamerules.GameRules.WATER_SOURCE_CONVERSION,PARTITION,server);
                 var o=new BlockPos(Integer.getInteger("sponge.fixtureX",-8),sp.blockPosition().getY()+24,Integer.getInteger("sponge.fixtureZ",0));
                 for(int x=-HALF-1;x<=HALF+1;x++)for(int z=-HALF-1;z<=HALF+1;z++) {
                     var p=o.offset(x,0,z); boolean rim=Math.abs(x)==HALF+1||Math.abs(z)==HALF+1;
@@ -80,12 +93,22 @@ public final class RouteGameProbe {
             }
             if(HALF>9) { SpongePlanner.SETTINGS.maxWaterBlocks=WaterSurvey.DEFAULT_MAX_WATER;mc.options.fov().set(100); }
             aim(mc,Vec3.atCenterOf(origin));
-            if(tick>50 && mc.player.getMainHandItem().is(Items.SPONGE) && AreaPlanner.showSelectHint()) { click(SpongePlanner.areaKey); phase=1; changed=tick; }
+            if(tick>80 && mc.player.getMainHandItem().is(Items.SPONGE) && AreaPlanner.showSelectHint()) { click(SpongePlanner.areaKey); phase=1; changed=tick; }
         } else if(phase==1 && r!=null) {
             require(r.pocket().size()>=(2*HALF+1)*(2*HALF+1)-21,"big pool survey incomplete: "+r.pocket().size());
             System.out.printf("ROUTE SURVEY: %d cells, %d steps, %d unplanned, %d ticks, %d full surveys%n",r.pocket().size(),r.steps().size(),r.unplanned(),tick-changed,AreaPlanner.surveyCount());
+            if(PARTITION){
+                require(r.partitionRequired()&&r.unplanned()>0&&r.refill(),"renewal-enabled large pool falsely promised complete drain: "+r.steps().size()+" steps, "+r.unplanned()+" unplanned");
+                require(r.suggestion()!=null,"large source pool did not suggest a useful divider");
+                require(r.steps().stream().allMatch(st->st.sources()>1||st.totalDry()>1),"route included zero-lasting-progress sponge");
+                screenshot(mc,"partition-required");
+                System.out.printf("SPONGE PROBE PASS: native renewal-on %d source pool, %d durable steps, %d still wet, divider %d blocks%n",r.pocket().size(),r.steps().size(),r.unplanned(),r.suggestion().blocks().size());
+                mc.stop();phase=14;return;
+            }
             require(r.steps().size()>=4,"route has fewer than four sites: "+r.steps().size());
+            require(r.unplanned()==0,"renewal-off large route incomplete: "+r.unplanned());
             locked=r; surveyCount=AreaPlanner.surveyCount(); oldCount=r.steps().size(); first=r.steps().getFirst().spot().pos();
+            expectedStates=r.steps().getFirst().expectedWater();waitTicks=Math.max(80,r.steps().getFirst().settleTicks()+60);
             server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(origin.getX()+.5,origin.getY()+21,origin.getZ()+.5));
             phase=2;changed=tick;goodFrames=0;
         } else if(phase==2) {
@@ -124,11 +147,13 @@ public final class RouteGameProbe {
         } else if(phase==7 && r!=null && !r.steps().isEmpty()) {
             aim(mc,Vec3.atCenterOf(origin));
             require(AreaPlanner.surveyCount()==surveyCount,"expected refill/decay triggered a survey");
-            if(tick>changed+60 && matches(r,true,70) && ++goodFrames>=6) {
+            if(tick%5==0)server.execute(()->equilibriumMatched=matchesActual(server.getPlayerList().getPlayer(id).level(),expectedStates));
+            if(tick>changed+waitTicks && equilibriumMatched && matches(r,true,70) && ++goodFrames>=6) {
                 require(!marks.containsKey(first),"clicked sponge still marked");
                 System.out.printf("ROUTE AFTER: real sponge placed; old first gone; %d new spots from %d initial; HUD %s%n",marks.size(),oldCount,label);
                 screenshot(mc,"04-after-sponge");
                 var next=r.steps().getFirst().spot();locked=r;first=next.pos();placed=false;
+                expectedStates=r.steps().getFirst().expectedWater();waitTicks=Math.max(80,r.steps().getFirst().settleTicks()+60);equilibriumMatched=false;
                 server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(next.pos().getX()+.5,next.pos().getY()+2,next.pos().getZ()+.5));
                 phase=8;changed=tick;
             }
@@ -143,7 +168,8 @@ public final class RouteGameProbe {
             }
         } else if(phase==10) {
             require(r==locked&&AreaPlanner.surveyCount()==surveyCount,"ordinary post-placement water ticks changed the route");
-            if(tick>changed+85) {
+            if(tick%5==0)server.execute(()->equilibriumMatched=matchesActual(server.getPlayerList().getPlayer(id).level(),expectedStates));
+            if(tick>changed+waitTicks&&equilibriumMatched) {
                 // A genuinely unexpected new solid inside the pinned body invalidates once.
                 var p=r.pocket().stream().filter(w->!w.equals(first)&&!w.equals(r.steps().getFirst().spot().pos())).min(Comparator.comparingDouble(origin::distSqr)).orElseThrow();
                 server.execute(()->{var sp=server.getPlayerList().getPlayer(id);sp.teleportTo(p.getX()+.5,p.getY()+12,p.getZ()+.5);sp.level().setBlockAndUpdate(p,Blocks.STONE.defaultBlockState());});
