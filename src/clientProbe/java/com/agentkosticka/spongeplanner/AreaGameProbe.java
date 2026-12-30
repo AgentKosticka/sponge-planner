@@ -24,7 +24,7 @@ final class AreaGameProbe {
     private int requested;
     private volatile BlockPos origin;
     private volatile Throwable error;
-    private volatile boolean manual;
+    private volatile boolean manual, wallAcknowledged;
     private DrainRoute.Divider expected;
     private DrainRoute.Spot target;
     private int expectedCount;
@@ -155,7 +155,15 @@ final class AreaGameProbe {
                     && AreaPlanner.construction()==null && SpongePlanner.current()==null,"F1 kept an invisible forecast");
             mc.gui.hud.toggle(); checkedHide=true; phase=31; changed=tick;
             System.out.println("AREA F1: hidden HUD paused the guide and computation without clearing the selection");
-        } else if (phase==32 && mc.level.getBlockState(wallPos).is(Blocks.PRISMARINE)
+        } else if (phase==32 && !wallAcknowledged) {
+            // Client placement is predicted. Moving the test player before the server sees
+            // use can make it reject a click that was actually in reach at the time.
+            if (tick%3==0) server.execute(()->wallAcknowledged=server.getPlayerList().getPlayer(id).level()
+                    .getBlockState(wallPos).is(Blocks.PRISMARINE));
+            if (tick>changed+24 && !mc.level.getBlockState(wallPos).is(Blocks.PRISMARINE)) {
+                phase=31; changed=tick;
+            }
+        } else if (phase==32 && wallAcknowledged && mc.level.getBlockState(wallPos).is(Blocks.PRISMARINE)
                 && AreaPlanner.construction()!=null && AreaPlanner.construction().unfinished().isEmpty()) {
             require(AreaPlanner.construction().unseen()==0,"wall completion not visible");
             System.out.println("AREA MANUAL WALL: actual building block + use input, guide remained visible, 1 -> 0 blocks needed");
