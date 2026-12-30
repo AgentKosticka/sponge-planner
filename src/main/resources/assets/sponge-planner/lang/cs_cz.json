@@ -68,5 +68,15 @@
   "sponge-planner.area.sponges_planned": "Naplánované houby: %s",
   "sponge-planner.area.uncovered": "Nezahrnutá voda: %s bloků",
   "sponge-planner.area.refill_notice": "Voda se může vrátit",
-  "sponge-planner.area.sponges_after_wall": "Plán hub po přepážce: %s"
+  "sponge-planner.area.sponges_after_wall": "Plán hub po přepážce: %s",
+  "sponge-planner.hud.reposition": "Přemístit HUD",
+  "sponge-planner.hud.drag": "Přetáhni HUD na požadované místo.",
+  "sponge-planner.area.renewal": "Počítat s obnovou zdrojů vody",
+  "sponge-planner.area.renewal.tip": "Vypni jen ve světě s vypnutou obnovou zdrojů vody. Mění pouze odhad.",
+  "sponge-planner.area.sources_flows": "Zdroje: %s · Tekoucí: %s",
+  "sponge-planner.area.settling": "%s bloků vody by mělo odtéct",
+  "sponge-planner.area.natural_only": "Voda by měla odtéct sama",
+  "sponge-planner.area.source_unknown": "V průzkumu není vidět žádný zdroj",
+  "sponge-planner.area.renewal_risk": "Zdroje vody se mohou obnovit",
+  "sponge-planner.area.wait_flow": "Nech nejprve odtéct zbývající vodu"
 }

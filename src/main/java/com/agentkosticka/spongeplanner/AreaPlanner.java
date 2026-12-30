@@ -41,6 +41,7 @@ final class AreaPlanner {
     private DrainRoute.Result display;
     private DrainRoute.Divider divider;
     private int refreshAt, dirtySince=-1, radius;
+    private boolean renewal;
     private boolean needsSurvey=true, visible, distant, unavailable;
     private int recheckAt;
     private int surveys; // For the native regression probe; never used to decide when to survey.
@@ -48,12 +49,12 @@ final class AreaPlanner {
     record WallGuide(Set<BlockPos> unfinished, int unseen) {}
     static WallGuide construction() { return selected==null?null:selected.guide; }
     private Snapshot last;
-    private record Snapshot(WaterSurvey.MapView map,List<DrainRoute.Spot> spots,Map<BlockPos,Float> heights,boolean remembered) {}
+    private record Snapshot(WaterSurvey.MapView map,List<DrainRoute.Spot> spots,Map<BlockPos,Float> heights,boolean remembered,Drainage.Data drainage) {}
     private record VerifiedSpot(DrainRoute.Spot spot,WaterObservation origin,WaterObservation support) {}
 
     private AreaPlanner(ClientLevel level, BlockPos anchor) {
         this.level = level; this.anchor = anchor.immutable(); memory.add(this.anchor);
-        radius=SpongePlanner.SETTINGS.areaRadius; refreshAt=clock;
+        radius=SpongePlanner.SETTINGS.areaRadius; renewal=SpongePlanner.SETTINGS.assumeSourceRenewal; refreshAt=clock;
     }
 
     static boolean selected() { return selected != null; }
@@ -82,6 +83,9 @@ final class AreaPlanner {
         if(selected.radius!=SpongePlanner.SETTINGS.areaRadius) {
             selected.radius=SpongePlanner.SETTINGS.areaRadius; selected.requestSurvey(false);
         }
+        if(selected.renewal!=SpongePlanner.SETTINGS.assumeSourceRenewal) {
+            selected.renewal=SpongePlanner.SETTINGS.assumeSourceRenewal; selected.replan();
+        }
         if(!SpongePlanner.SETTINGS.showDivider && selected.divider!=null) {
             selected.divider=null; selected.guide=null; selected.replan();
         }
@@ -106,7 +110,8 @@ final class AreaPlanner {
 
     private void submit() {
         var snapshot=last; var virtual=divider;
-        pending=WORKER.submit(()->DrainRoute.plan(snapshot.map(),snapshot.spots(),snapshot.heights(),virtual));
+        var drainage=snapshot.drainage().withRenewal(renewal);
+        pending=WORKER.submit(()->DrainRoute.plan(snapshot.map(),snapshot.spots(),snapshot.heights(),virtual,drainage));
     }
 
     private void replan() {
@@ -256,7 +261,8 @@ final class AreaPlanner {
                         map.bridges(),map.unseenHistory(),map.sealed());
             }
             spots=Map.copyOf(capture.valid);
-            last=new Snapshot(map,capture.spots(),Map.copyOf(capture.visible.heights()),remembered);
+            var drainage=capture.visible.drainage(renewal);
+            last=new Snapshot(map,capture.spots(drainage.sources()),Map.copyOf(capture.visible.heights()),remembered,drainage);
             capture=null; needsSurvey=false; submit();
         }
     }
@@ -290,7 +296,11 @@ final class AreaPlanner {
                 // Wet origins span the whole pocket. Dry neighbors matter for waterlogged cells
                 // and for a player who can reach the rim but not the water itself.
                 var test = new LinkedHashSet<>(map.water());
+                // The sparse elevated feeder deserves its neighbouring support spots even
+                // when far from the camera. Dense source pools already offer wet origins.
+                var sources=visible.drainage(false).sources(); boolean sparse=sources.size()<=24;
                 for (BlockPos w : map.water()) if (map.cell(w) == SpongeSearch.Cell.WATERLOGGED
+                        || sparse && sources.contains(w)
                         || Vec3.atCenterOf(w).distanceToSqr(eye) <= 5*5) {
                     for (Direction d : SIDES) {
                         BlockPos p = w.relative(d);
@@ -326,9 +336,9 @@ final class AreaPlanner {
             return !checks.hasNext();
         }
 
-        List<DrainRoute.Spot> spots() {
+        List<DrainRoute.Spot> spots(Set<BlockPos> sources) {
             var m=survey.result();
-            return DrainRoute.sample(valid.values().stream().map(VerifiedSpot::spot).toList(),eye,m.seed(),m.water());
+            return DrainRoute.sample(valid.values().stream().map(VerifiedSpot::spot).toList(),eye,m.seed(),m.water(),sources);
         }
     }
 

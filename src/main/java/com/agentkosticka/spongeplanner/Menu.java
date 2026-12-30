@@ -13,6 +13,28 @@ public final class Menu implements ModMenuApi {
         return FabricLoader.getInstance().isModLoaded("cloth-config") ? Cloth.factory() : ModMenuApi.super.getModConfigScreenFactory();
     }
 
+    /** A normal Cloth row with a button, not a save-on-click setting workaround. */
+    static final class HudEditorEntry extends me.shedaniel.clothconfig2.api.AbstractConfigListEntry<Void> {
+        private final net.minecraft.client.gui.components.Button button;
+        HudEditorEntry() {
+            super(SpongePlanner.text("hud.reposition"),false);
+            button=net.minecraft.client.gui.components.Button.builder(getFieldName(),b->
+                    Minecraft.getInstance().gui.setScreen(new HudEditScreen(getConfigScreen())))
+                    .size(150,20).build();
+        }
+        @Override public int getItemHeight() { return 24; }
+        @Override public Void getValue() { return null; }
+        @Override public java.util.Optional<Void> getDefaultValue() { return java.util.Optional.empty(); }
+        @Override public boolean isEdited() { return false; }
+        @Override public void extractRenderState(net.minecraft.client.gui.GuiGraphicsExtractor gui,int index,int y,int x,int width,int height,boolean hovered) {
+            super.extractRenderState(gui,index,y,x,width,height,hovered);
+            button.setWidth(Math.min(width,150)); button.setX(x+(width-button.getWidth())/2); button.setY(y);
+            button.active=isEditable(); button.extractRenderState(gui);
+        }
+        @Override public java.util.List<? extends net.minecraft.client.gui.components.events.GuiEventListener> children() { return java.util.List.of(button); }
+        @Override public java.util.List<? extends net.minecraft.client.gui.narration.NarratableEntry> narratables() { return java.util.List.of(button); }
+    }
+
     private static final class Cloth {
         static ConfigScreenFactory<?> factory() {
             return parent -> {
@@ -40,7 +62,10 @@ public final class Menu implements ModMenuApi {
                         .setDefaultValue(true).setSaveConsumer(v -> s.showRoute=v).build());
                 area.addEntry(entries.startBooleanToggle(SpongePlanner.text("area.dividers"),s.showDivider)
                         .setTooltip(SpongePlanner.text("area.dividers.tip")).setDefaultValue(true).setSaveConsumer(v -> s.showDivider=v).build());
+                area.addEntry(entries.startBooleanToggle(SpongePlanner.text("area.renewal"),s.assumeSourceRenewal)
+                        .setTooltip(SpongePlanner.text("area.renewal.tip")).setDefaultValue(true).setSaveConsumer(v->s.assumeSourceRenewal=v).build());
                 var overlay = builder.getOrCreateCategory(SpongePlanner.text("overlay"));
+                overlay.addEntry(new HudEditorEntry());
                 overlay.addEntry(entries.startBooleanToggle(SpongePlanner.text("water"), s.showWater)
                         .setDefaultValue(true).setSaveConsumer(v -> s.showWater = v).build());
                 overlay.addEntry(entries.startBooleanToggle(SpongePlanner.text("edges"), s.showEdges)

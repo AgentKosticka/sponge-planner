@@ -1,6 +1,7 @@
 package com.agentkosticka.spongeplanner;
 
 import net.minecraft.client.Minecraft;
+import com.agentkosticka.spongeplanner.HudPanel.Row;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.extract.LevelExtractor;
@@ -118,7 +119,6 @@ final class AreaOverlay {
         Gizmos.line(new Vec3(b.minX,y,b.maxZ),new Vec3(b.maxX,y,b.minZ),color(AMBER,a),2.2f);
     }
 
-    private record Row(Component text, int color) {}
     static void hud(GuiGraphicsExtractor gui) {
         var mc = Minecraft.getInstance();
         if (mc.level==null || mc.player==null || mc.gui.screen()!=null || mc.gui.hud.isHidden()) return;
@@ -144,19 +144,26 @@ final class AreaOverlay {
             if(!trial && r.pockets()>1) rows.add(row(SEA,"area.pockets",r.pockets(),r.pocket().size()));
             else rows.add(row(trial?AMBER:SEA,trial?"area.hypothetical":"area.header",r.pocket().size()));
             rows.add(row(CHALK,RouteDisplay.countKey(r,AreaPlanner.remembered()),r.steps().size()));
+            if(r.drainage()!=null) rows.add(row(CHALK,"area.sources_flows",r.drainage().sources(),r.drainage().flowing()));
             if (trial) rows.add(row(AMBER,r.modeled().blocks().size()==1?"area.wall_one":"area.wall",r.modeled().blocks().size()));
             if (r.pocket().isEmpty()) rows.add(row(CHALK,r.partial()?"area.lost":"area.dry"));
-            else if (r.steps().isEmpty()) rows.add(row(AMBER,"area.reposition"));
+            else if (r.steps().isEmpty()) {
+                if(r.drainage()!=null && r.drainage().sources()==0)
+                    rows.add(row(r.unplanned()==0?CHALK:AMBER,r.unplanned()==0?"area.natural_only":"area.source_unknown"));
+                else if(r.drainage()!=null&&r.drainage().natural()>0) rows.add(row(AMBER,"area.wait_flow"));
+                else rows.add(row(AMBER,"area.reposition"));
+            }
             else {
                 var next = r.steps().getFirst();
                 String action=trial?"area.after":navigation(mc,next.spot());
-                rows.add(new Row(SpongePlanner.text(action).copy().append(" · ").append(SpongePlanner.text("area.count",next.removed())),GOLD));
+                rows.add(new Row(SpongePlanner.text(action).copy().append(" · ").append(SpongePlanner.text("area.count",next.totalDry())),GOLD));
+                if(!next.settling().isEmpty())rows.add(row(CHALK,"area.settling",next.settling().size()));
             }
             if(r.unplanned()>0) rows.add(row(AMBER,"area.uncovered",r.unplanned()));
             if (r.open()) rows.add(row(AMBER,"area.open"));
             if(AreaPlanner.remembered()) rows.add(row(AMBER,"area.remembered"));
             else if (!r.open() && r.partial()) rows.add(row(AMBER,"partial"));
-            if(r.refill()) rows.add(row(AMBER,"area.refill_notice"));
+            if(r.refill()) rows.add(row(AMBER,r.drainage()!=null&&r.drainage().renewalRisk()?"area.renewal_risk":"area.refill_notice"));
             if (AreaPlanner.keyReady() && (r.modeled()!=null || s.showDivider && r.suggestion()!=null)) {
                 var combination = mc.options.keyShift.getTranslatedKeyMessage().copy().append("+").append(key);
                 rows.add(r.modeled()!=null ? row(MINT,"area.live",combination) :
@@ -215,17 +222,21 @@ final class AreaOverlay {
 
     private static void reticle(Minecraft mc,GuiGraphicsExtractor gui,Vec3 point,int rgb) {
         var ndc=project(mc,point); if(ndc==null) return;
-        int x=(int)Math.round((ndc.x+1)*gui.guiWidth()*.5), y=(int)Math.round((1-ndc.y)*gui.guiHeight()*.5);
+        float x=(float)((ndc.x+1)*gui.guiWidth()*.5),y=(float)((1-ndc.y)*gui.guiHeight()*.5);
         int a=SpongePlanner.SETTINGS.opacity*255/100;
         int border=color(0x201e18,a), ink=color(rgb,a);
-        for(int i=-1;i<=1;i+=2) {
-            int dx=x+i*5,dy=y+i*5;
-            gui.fill(dx-1,y-2,dx+2,y+3,border); gui.fill(dx,y-1,dx+1,y+2,ink);
-            gui.fill(x-2,dy-1,x+3,dy+2,border); gui.fill(x-1,dy,x+2,dy+1,ink);
-        }
+        var pose=gui.pose(); pose.pushMatrix();
+        try {
+            pose.translate(x,y);
+            for(int i=-1;i<=1;i+=2) {
+                int dx=i*5,dy=i*5;
+                gui.fill(dx-1,-2,dx+2,3,border); gui.fill(dx,-1,dx+1,2,ink);
+                gui.fill(-2,dy-1,3,dy+2,border); gui.fill(-1,dy,2,dy+1,ink);
+            }
+        } finally { pose.popMatrix(); }
     }
 
-    private record Badge(int x,int y,int width,int height) {
+    private record Badge(float x,float y,int width,int height) {
         boolean overlaps(Badge b) { return x<b.x+b.width && x+width>b.x && y<b.y+b.height && y+height>b.y; }
     }
 
@@ -245,15 +256,20 @@ final class AreaOverlay {
         for(int i=0;i<markers.size();i++) {
             var ndc=visibleRoutePoint(mc,markers.get(i).spot().pos()); if(ndc==null) continue;
             String number=Integer.toString(i+1); int w=mc.font.width(number)+4,h=mc.font.lineHeight+2;
-            int x=(int)Math.round((ndc.x+1)*gui.guiWidth()*.5)-w/2;
-            int y=(int)Math.round((1-ndc.y)*gui.guiHeight()*.5)-h-3;
+            // Projected coordinates belong to the render-frame camera. Preserve the
+            // fractional GUI offset so scaled glyphs don't jump by a whole GUI pixel.
+            float x=(float)((ndc.x+1)*gui.guiWidth()*.5-w*.5),y=(float)((1-ndc.y)*gui.guiHeight()*.5-h-3);
             var b=new Badge(x,y,w,h);
             if(x<0 || y<0 || x+w>gui.guiWidth() || y+h>gui.guiHeight() || placed.stream().anyMatch(b::overlaps)) continue;
             placed.add(b);
             int ink=i==0?GOLD:CHALK;
-            gui.fill(x,y,x+w,y+h,color(0x171b1b,a));
-            gui.fill(x,y,x+w,y+1,color(ink,a));
-            gui.text(mc.font,number,x+2,y+2,color(ink,a),false);
+            var pose=gui.pose(); pose.pushMatrix();
+            try {
+                pose.translate(x,y);
+                gui.fill(0,0,w,h,color(0x171b1b,a));
+                gui.fill(0,0,w,1,color(ink,a));
+                gui.text(mc.font,number,2,2,color(ink,a),false);
+            } finally { pose.popMatrix(); }
         }
     }
 
@@ -264,16 +280,6 @@ final class AreaOverlay {
     private static Row row(int c,String key,Object... values) { return new Row(SpongePlanner.text(key,values),c); }
 
     private static void panel(Minecraft mc,GuiGraphicsExtractor gui,List<Row> rows) {
-        int x=5,y=6,line=mc.font.lineHeight+2;
-        int limit = Math.max(25,gui.guiWidth()-2*x-12);
-        int width=rows.stream().mapToInt(r->Math.min(limit,mc.font.width(r.text))).max().orElse(0);
-        int lines=0;
-        for(var r:rows) lines+=mc.font.split(r.text,limit).size();
-        gui.fill(x,y,x+width+11,y+lines*line+6,0xb51b2626);
-        gui.fill(x,y,x+2,y+lines*line+6,color(rows.getFirst().color,220));
-        y+=4;
-        for(var r:rows) for(var piece:mc.font.split(r.text,limit)) {
-            gui.text(mc.font,piece,x+6,y,color(r.color,255),false); y+=line;
-        }
+        HudPanel.paint(gui,mc.font,rows,SpongePlanner.SETTINGS.hudPosition());
     }
 }

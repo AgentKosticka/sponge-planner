@@ -68,5 +68,15 @@
   "sponge-planner.area.sponges_planned": "Sponges planned: %s",
   "sponge-planner.area.uncovered": "Uncovered water: %s blocks",
   "sponge-planner.area.refill_notice": "Water may flow back",
-  "sponge-planner.area.sponges_after_wall": "Sponges planned after wall: %s"
+  "sponge-planner.area.sponges_after_wall": "Sponges planned after wall: %s",
+  "sponge-planner.hud.reposition": "Reposition HUD",
+  "sponge-planner.hud.drag": "Drag the HUD to move it.",
+  "sponge-planner.area.renewal": "Assume water source regeneration",
+  "sponge-planner.area.renewal.tip": "Leave enabled unless this world has water source conversion disabled. Changes the forecast only.",
+  "sponge-planner.area.sources_flows": "Sources: %s · Flowing: %s",
+  "sponge-planner.area.settling": "%s blocks should drain on their own",
+  "sponge-planner.area.natural_only": "Water should drain on its own",
+  "sponge-planner.area.source_unknown": "No source visible in the survey",
+  "sponge-planner.area.renewal_risk": "Water sources may regenerate",
+  "sponge-planner.area.wait_flow": "Let the remaining flow settle first"
 }

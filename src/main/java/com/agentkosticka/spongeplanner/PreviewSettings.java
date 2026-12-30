@@ -13,8 +13,12 @@ import java.nio.file.StandardCopyOption;
 final class PreviewSettings {
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
     boolean enabled = true, compare = true, showWater = true, showEdges = true, showLabel = true;
-    boolean showBoundary = true, showRoute = true, showDivider = true;
+    boolean showBoundary = true, showRoute = true, showDivider = true, assumeSourceRenewal = true;
     int opacity = 50, areaRadius = 10;
+    double hudX=0,hudY=0;
+
+    HudPosition hudPosition() { return new HudPosition(hudX,hudY); }
+    void setHudPosition(HudPosition position) { hudX=position.x(); hudY=position.y(); }
 
     static PreviewSettings load(Path path) {
         if (Files.notExists(path)) return new PreviewSettings();
@@ -23,6 +27,7 @@ final class PreviewSettings {
             if (result == null) return new PreviewSettings();
             result.opacity = Math.clamp(result.opacity, 0, 100);
             result.areaRadius = Math.clamp(result.areaRadius,4,16);
+            result.setHudPosition(result.hudPosition());
             return result;
         } catch (IOException | JsonParseException e) {
             LoggerFactory.getLogger("sponge-planner").warn("Couldn't read Sponge Planner settings", e);

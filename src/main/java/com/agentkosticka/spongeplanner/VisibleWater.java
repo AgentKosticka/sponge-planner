@@ -79,6 +79,10 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
     WaterObservation observation(BlockPos p) { apply(p); return seen.get(p); }
     boolean wasRemembered(BlockPos p) { return remembered.contains(p); }
     Set<BlockPos> remembered() { return remembered; }
+    Drainage.Data drainage(boolean renewal) {
+        var cells=new HashMap<BlockPos,Drainage.Cell>(); seen.forEach((p,o)->cells.put(p,o.drainage()));
+        return new Drainage.Data(cells,renewal);
+    }
     Map<BlockPos,Float> heights() { return heights; }
 
     boolean dryPassage(BlockPos p) {

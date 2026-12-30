@@ -38,7 +38,9 @@ public final class GameProbe implements ClientModInitializer {
     boolean restoring;
     volatile BlockState original;
     final AreaGameProbe area = Boolean.getBoolean("sponge.areaProbe") ? new AreaGameProbe() : null;
+    final DrainageGameProbe drainage=Boolean.getBoolean("sponge.drainageProbe")?new DrainageGameProbe():null;
     final RouteGameProbe route=Boolean.getBoolean("sponge.routeProbe")?new RouteGameProbe():null;
+    final HudEditorGameProbe hudEditor=Boolean.getBoolean("sponge.hudProbe")?new HudEditorGameProbe():null;
     boolean started;
     int tick, hidden, handPhase, settledPasses;
     BlockPos winner;
@@ -57,6 +59,7 @@ public final class GameProbe implements ClientModInitializer {
     public void onInitializeClient() { ClientTickEvents.END_CLIENT_TICK.register(this::run); }
 
     private void run(Minecraft mc) {
+        if(hudEditor!=null) { hudEditor.update(mc); return; }
         if (!started && mc.gui.screen() instanceof TitleScreen && mc.gui.overlay() == null) {
             started = true;
             var parent = mc.gui.screen();
@@ -81,6 +84,7 @@ public final class GameProbe implements ClientModInitializer {
         if (!started || mc.player == null || mc.level == null || mc.gui.screen() != null) return;
         var server = mc.getSingleplayerServer();
         require(server != null, "probe may run only in its own integrated world");
+        if(drainage!=null) { drainage.update(mc); return; }
         if(route!=null) { route.update(mc); return; }
         if (area != null) { area.update(mc); return; }
         tick++;
