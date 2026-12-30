@@ -3,7 +3,8 @@
   "package": "com.agentkosticka.spongeplanner.mixin",
   "compatibilityLevel": "JAVA_25",
   "client": [
-    "PreviewRenderer"
+    "PreviewRenderer",
+    "SurveyBlockChanges"
   ],
   "injectors": {
     "defaultRequire": 1

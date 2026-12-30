@@ -3,6 +3,7 @@ package com.agentkosticka.spongeplanner;
 import com.mojang.blaze3d.platform.InputConstants;
 import net.fabricmc.api.ClientModInitializer;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientChunkEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.loader.api.FabricLoader;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
@@ -49,8 +50,15 @@ public final class SpongePlanner implements ClientModInitializer {
         toggle = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.sponge-planner.toggle", InputConstants.UNKNOWN.getValue(), group));
         areaKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.sponge-planner.area", InputConstants.KEY_J, group));
         ClientTickEvents.END_CLIENT_TICK.register(SpongePlanner::update);
+        ClientChunkEvents.CHUNK_LOAD.register((level,chunk)->AreaPlanner.chunkLoaded(level,chunk.getPos().x(),chunk.getPos().z()));
         HudElementRegistry.attachElementAfter(VanillaHudElements.CROSSHAIR,
                 Identifier.fromNamespaceAndPath("sponge-planner", "forecast"), Overlay::hud);
+    }
+
+    public static void observedBlockChanged(ClientLevel level,BlockPos pos) {
+        var mc=Minecraft.getInstance();
+        if(mc.isSameThread()) AreaPlanner.blockChanged(level,pos);
+        else { var immutable=pos.immutable(); mc.execute(()->AreaPlanner.blockChanged(level,immutable)); }
     }
 
     static Component text(String key, Object... args) { return Component.translatable("sponge-planner." + key, args); }

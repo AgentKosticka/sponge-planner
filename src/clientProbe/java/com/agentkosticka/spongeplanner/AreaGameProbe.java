@@ -27,7 +27,9 @@ final class AreaGameProbe {
     private volatile boolean manual, wallAcknowledged;
     private DrainRoute.Divider expected;
     private DrainRoute.Spot target;
-    private int expectedCount;
+    private int expectedCount, stableSurveys;
+    private DrainRoute.Result pinnedResult;
+    private volatile boolean unrelatedChanged;
     private boolean atOverlook, checkedHide, checkedSettings;
     private BlockPos markBase;
     private BlockPos wallPos;
@@ -122,7 +124,30 @@ final class AreaGameProbe {
             require(r.steps().size()>1 && r.refill(),"expected a provisional multi-step plan");
             expected=r.suggestion(); require(expected.blocks().size()<=2,"suggestion missed the narrow intake: "+expected);
             System.out.printf("AREA LIVE: %d visible, %d before-refill steps, divider %s%n",r.pocket().size(),r.steps().size(),expected.blocks());
-            screenshot(mc,"01-water-area"); mc.options.keyShift.setDown(true); phase=2; changed=tick;
+            screenshot(mc,"01-water-area");
+            // Look at another body and move beyond the original camera's eight-block region.
+            // No state in the selected room changes; neither its snapshot nor route may run again.
+            pinnedResult=r; stableSurveys=AreaPlanner.surveyCount(); require(stableSurveys==1,"initial body was surveyed more than once"); phase=11; changed=tick;
+            server.execute(()-> {
+                var sp=server.getPlayerList().getPlayer(id); var other=origin.north(12).above(9);
+                sp.level().setBlockAndUpdate(other.east(8),Blocks.PRISMARINE.defaultBlockState());
+                sp.teleportTo(other.getX()+.5,other.getY()+3,other.getZ()+.5); unrelatedChanged=true;
+            });
+        } else if (phase==11) {
+            aim(mc,Vec3.atCenterOf(origin.north(12).above(9)));
+            require(r==pinnedResult && AreaPlanner.surveyCount()==stableSurveys,"moving or looking at another body replaced/re-surveyed the pinned result");
+            if(unrelatedChanged && tick>changed+45) {
+                require(mc.player.getZ()<origin.getZ()-8,"test camera never reached the disconnected reservoir");
+                server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(origin.getX()-1.6,origin.getY()+3,origin.getZ()+.5));
+                phase=12; changed=tick;
+            }
+        } else if (phase==12) {
+            aim(mc,Vec3.atCenterOf(origin));
+            require(r==pinnedResult && AreaPlanner.surveyCount()==stableSurveys,"returning to the area changed an unchanged survey");
+            if(tick>changed+15) {
+                System.out.println("AREA PINNED: same immutable result and one survey after walking, turning away, unrelated world update and returning");
+                mc.options.keyShift.setDown(true); phase=2; changed=tick;
+            }
         } else if (phase==2 && mc.player.isShiftKeyDown() && tick>changed+2) {
             click(SpongePlanner.areaKey); phase=3; changed=tick;
         } else if (phase==3 && tick>changed+1) {
@@ -226,6 +251,18 @@ final class AreaGameProbe {
             click(SpongePlanner.areaKey); phase=7; changed=tick;
         } else if (phase==7 && !AreaPlanner.selected() && flowed) {
             require(!AreaPlanner.hasDivider(),"clear left a virtual wall");
+            // Clear and deliberately select the still-wet far room.
+            server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(origin.getX()+9.5,origin.getY()+5,origin.getZ()+.5));
+            phase=71; changed=tick;
+        } else if (phase==71 && tick>changed+12) {
+            aim(mc,Vec3.atCenterOf(origin.east(9)));
+            if(tick>changed+16) { click(SpongePlanner.areaKey); phase=72; changed=tick; }
+        } else if(phase==72 && AreaPlanner.selected() && r!=null && !r.pocket().isEmpty()) {
+            require(r.pocket().stream().allMatch(p->p.getX()>origin.getX()+4),"explicit new selection wandered into the drained near room");
+            require(AreaPlanner.surveyCount()==1,"new selection was surveyed more than once");
+            System.out.printf("AREA SWITCH: explicit far-room selection, %d wet cells, one survey%n",r.pocket().size());
+            click(SpongePlanner.areaKey); phase=73; changed=tick;
+        } else if(phase==73 && !AreaPlanner.selected()) {
             markBase=origin.above(10);
             server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(markBase.getX()+.5,markBase.getY(),markBase.getZ()+.5));
             phase=8; changed=tick;

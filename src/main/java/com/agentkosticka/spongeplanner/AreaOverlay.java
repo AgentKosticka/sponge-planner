@@ -116,7 +116,7 @@ final class AreaOverlay {
             if (guide.unfinished().isEmpty() && guide.unseen()==0) rows.add(row(CHALK,"area.wall_done"));
             rows.add(clearRow(key));
         } else if (r == null) {
-            rows.add(row(SEA,"area.scanning"));
+            rows.add(row(SEA,AreaPlanner.distant()?"area.distant":AreaPlanner.unavailable()?"area.unavailable":"area.scanning"));
             rows.add(clearRow(key));
         } else {
             boolean trial = r.modeled()!=null;

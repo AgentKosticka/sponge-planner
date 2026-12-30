@@ -17,6 +17,7 @@ import net.minecraft.world.phys.Vec3;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.function.BiConsumer;
 
 final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
     private final ClientLevel level;
@@ -25,9 +26,14 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
     private final Map<BlockPos, SpongeSearch.Cell> cache = new HashMap<>();
 
     private final Map<BlockPos,Float> heights;
+    private final BiConsumer<BlockPos,BlockState> observer;
     VisibleWater(ClientLevel level, LocalPlayer player, Vec3 eye) { this(level,player,eye,false); }
     VisibleWater(ClientLevel level, LocalPlayer player, Vec3 eye, boolean collectHeights) {
+        this(level,player,eye,collectHeights,null);
+    }
+    VisibleWater(ClientLevel level,LocalPlayer player,Vec3 eye,boolean collectHeights,BiConsumer<BlockPos,BlockState> observer) {
         this.heights = collectHeights ? new HashMap<>() : null;
+        this.observer=observer;
         this.level = level;
         this.player = player;
         this.eye = eye;
@@ -38,11 +44,15 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
             if (level.isOutsideBuildHeight(p)) return SpongeSearch.Cell.DRY;
             if (!level.hasChunkAt(p) || !canSee(level, player, eye, p)) return SpongeSearch.Cell.UNKNOWN;
             var state = level.getBlockState(p);
+            if(observer!=null) observer.accept(p,state);
             var cell = classify(state);
             if (heights != null && cell.absorbable()) heights.put(p,state.getFluidState().getOwnHeight());
             return cell;
         });
     }
+
+    // A verified, direct ray to a support face also exposes that known block.
+    void observeSupport(BlockPos p) { if(observer!=null) observer.accept(p,level.getBlockState(p)); }
 
     Map<BlockPos,Float> heights() { return heights; }
 

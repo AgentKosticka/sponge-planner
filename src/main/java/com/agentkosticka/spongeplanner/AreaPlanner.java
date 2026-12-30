@@ -33,37 +33,50 @@ final class AreaPlanner {
     private final ClientLevel level;
     private final BlockPos anchor;
     private final LinkedHashSet<BlockPos> memory = new LinkedHashSet<>();
-    private Vec3 eye;
+    private final SurveyChanges<net.minecraft.world.level.block.state.BlockState> changes = new SurveyChanges<>();
     private Capture capture;
     private Future<DrainRoute.Result> pending;
     private DrainRoute.Result display;
     private DrainRoute.Divider divider;
-    private int refreshAt;
+    private int refreshAt, dirtySince=-1, radius;
+    private boolean needsSurvey=true, visible, distant, unavailable;
+    private int recheckAt;
+    private int surveys; // For the native regression probe; never used to decide when to survey.
     private WallGuide guide;
     record WallGuide(Set<BlockPos> unfinished, int unseen) {}
     static WallGuide construction() { return selected==null?null:selected.guide; }
     private Snapshot last;
-    private record Snapshot(WaterSurvey.MapView map,List<DrainRoute.Spot> spots,Map<BlockPos,Float> heights,DrainRoute.Divider divider) {}
+    private record Snapshot(WaterSurvey.MapView map,List<DrainRoute.Spot> spots,Map<BlockPos,Float> heights) {}
 
     private AreaPlanner(ClientLevel level, BlockPos anchor) {
         this.level = level; this.anchor = anchor.immutable(); memory.add(this.anchor);
+        radius=SpongePlanner.SETTINGS.areaRadius; refreshAt=clock;
     }
 
     static boolean selected() { return selected != null; }
-    static DrainRoute.Result result() { return selected == null ? null : selected.display; }
+    static DrainRoute.Result result() { return selected == null || !selected.visible ? null : selected.display; }
     static boolean hasDivider() { return selected != null && selected.divider != null; }
+    static boolean distant() { return selected!=null && selected.distant; }
+    static boolean unavailable() { return selected!=null && selected.unavailable; }
+    static int surveyCount() { return selected==null?0:selected.surveys; }
 
-    static void invalidate() {
-        if (selected == null) return;
-        selected.cancel(); selected.display = null; selected.eye = null; selected.refreshAt = clock;
+    static void blockChanged(ClientLevel level,BlockPos pos) {
+        if(selected!=null && selected.level==level) selected.changes.note(pos);
+    }
+    static void chunkLoaded(ClientLevel level,int chunkX,int chunkZ) {
+        if(selected!=null && selected.level==level) selected.changes.chunk(chunkX,chunkZ);
     }
 
     static void settingsChanged() {
         hintLevel=null;
         if(!SpongePlanner.SETTINGS.enabled) { clear(); return; }
         if(selected==null) return;
-        if(!SpongePlanner.SETTINGS.showDivider) selected.divider=null;
-        selected.guide=null; invalidate();
+        if(selected.radius!=SpongePlanner.SETTINGS.areaRadius) {
+            selected.radius=SpongePlanner.SETTINGS.areaRadius; selected.requestSurvey(false);
+        }
+        if(!SpongePlanner.SETTINGS.showDivider && selected.divider!=null) {
+            selected.divider=null; selected.guide=null; selected.replan();
+        }
     }
 
     static void clear() {
@@ -76,10 +89,29 @@ final class AreaPlanner {
         pending = null; capture = null;
     }
 
+    private void requestSurvey(boolean debounce) {
+        cancel(); display=null; needsSurvey=true;
+        if(!debounce) { dirtySince=-1; refreshAt=clock; return; }
+        if(dirtySince<0) dirtySince=clock;
+        refreshAt=Math.min(clock+5,dirtySince+20);
+    }
+
+    private void submit() {
+        var snapshot=last; var virtual=divider;
+        pending=WORKER.submit(()->DrainRoute.plan(snapshot.map(),snapshot.spots(),snapshot.heights(),virtual));
+    }
+
+    private void replan() {
+        // Trying a divider only changes the route, never the identity of the selected body.
+        if(needsSurvey || capture!=null || last==null) return;
+        if(pending!=null) pending.cancel(true);
+        display=null; submit();
+    }
+
     static boolean update(Minecraft mc) {
         clock++;
         if (selected != null && (mc.level != selected.level || mc.player == null || !mc.player.isAlive()
-                || !SpongePlanner.SETTINGS.enabled || mc.player.distanceToSqr(Vec3.atCenterOf(selected.anchor)) > 32*32)) clear();
+                || !SpongePlanner.SETTINGS.enabled)) clear();
         boolean active=SpongePlanner.active(mc);
         keyReady=(active || selected!=null) && SpongePlanner.usableKey(mc,SpongePlanner.areaKey);
         while (SpongePlanner.areaKey.consumeClick()) {
@@ -87,9 +119,9 @@ final class AreaPlanner {
             if (!keyReady) { if (active || selected!=null) SpongePlanner.warnKey(mc); continue; }
             if (selected != null) {
                 if ((active || selected.guide!=null) && mc.player.isShiftKeyDown()) {
-                    if (selected.divider != null) { selected.divider = null; invalidate(); }
+                    if (selected.divider != null) { selected.divider = null; selected.guide=null; selected.replan(); }
                     else if (SpongePlanner.SETTINGS.showDivider && selected.display != null && selected.display.suggestion() != null) {
-                        selected.divider = selected.display.suggestion(); invalidate();
+                        selected.divider = selected.display.suggestion(); selected.replan();
                     } else mc.player.sendSystemMessage(SpongePlanner.text("area.no_divider"));
                 } else clear();
             } else if (active) {
@@ -101,28 +133,24 @@ final class AreaPlanner {
         if (selected==null) {
             if (!active || used || !keyReady || !SpongePlanner.SETTINGS.showLabel) { selectHint=false; hintLevel=null; }
             else if (mc.level!=hintLevel || clock>=checkHintAt) {
-                // The long survey ray can find water outside normal placement range. Only
-                // sample it while the initial hint can actually be displayed.
                 hintLevel=mc.level; checkHintAt=clock+5; selectHint=aimAtWater(mc)!=null;
             }
             return false;
         }
         selectHint=false; hintLevel=null;
-        if (!active) {
-            // Keep the actual wall guide visible while the player is holding building blocks.
-            // No placement candidates or sponge actions are needed in this mode.
-            if (selected.canBuildGuide(mc)) {
-                if (selected.pending!=null || selected.capture!=null) selected.cancel();
-                selected.display=null; selected.last=null;
-                selected.eye=null; selected.refreshAt=clock;
+        selected.distant=mc.player.distanceToSqr(Vec3.atCenterOf(selected.anchor))>32*32;
+        selected.unavailable=!mc.level.hasChunkAt(selected.anchor);
+        selected.visible=active && !selected.distant && !selected.unavailable;
+        if (!selected.visible) {
+            // Hiding the HUD or switching tools pauses work, not the survey. Block updates
+            // are still queued and checked when a dry sponge is held again.
+            if (!selected.distant && !selected.unavailable && selected.canBuildGuide(mc)) {
                 if (selected.guide==null || clock%3==0) selected.measureWall(mc);
                 return true;
             }
-            selected.guide=null;
-            if (selected.eye != null || selected.capture != null || selected.pending!=null || selected.display!=null) invalidate();
-            return false;
+            selected.guide=null; return true;
         }
-        if (selected.guide!=null) { selected.guide=null; invalidate(); }
+        selected.guide=null;
         selected.advance(mc);
         return true;
     }
@@ -168,43 +196,32 @@ final class AreaPlanner {
     }
 
     private void advance(Minecraft mc) {
-        Vec3 now = mc.player.getEyePosition();
-        // A half-block includes the ordinary drop in eye height while crouching. Keep the
-        // latest surveyed wall usable while its replacement is computed. Constant swimming
-        // must not restart a sliced scan on every movement tick.
-        if (eye == null) { eye = now; refreshAt = clock; }
-        else if (eye.distanceToSqr(now) > 16) { invalidate(); eye = now; }
-        else if (eye.distanceToSqr(now) > .25 && capture == null && pending == null) refreshAt = clock;
-        // An occupied marker must disappear on the tick we observe the changed block, not after a full survey.
-        if (display != null && !display.steps().isEmpty()) {
-            var next = display.steps().getFirst().spot();
-            if (!mc.level.hasChunkAt(next.pos()) || !mc.level.getBlockState(next.pos()).canBeReplaced()
-                    || !mc.level.hasChunkAt(next.support()) || mc.level.getBlockState(next.support()).isAir()) {
-                invalidate(); eye = now;
-            }
+        // A quiet pinned room does no block-state reads, no survey rays, no search and no worker
+        // submissions. Only writes to cells observed by this survey enter the journal.
+        if(changes.pending() && clock>=recheckAt) {
+            Vec3 now=mc.player.getEyePosition();
+            boolean dirty=changes.advance(96,System.nanoTime()+1_300_000,p->mc.level.hasChunkAt(p)?mc.level.getBlockState(p):null,
+                    p->VisibleWater.canSee(mc.level,mc.player,now,p));
+            recheckAt=clock+3;
+            if(dirty) requestSurvey(true);
         }
         if (pending != null && pending.isDone()) {
             try {
                 display = pending.get();
-                // Once the real wall divides the pool, the ordinary survey already describes the seed side.
+                // A virtual divider isn't a new body of water. Maintain the actual survey,
+                // including the other side until a real solid partition separates it.
                 if (divider != null && display.modeled() == null) divider = null;
-                // Keep dry passage cells: one sponge can leave two distant pools belonging
-                // to the same job. A solid new partition is not a passage. Choosing a trial
-                // divider deliberately narrows the job to its seed side.
-                var old=new ArrayList<>(memory);
+                var old=new ArrayList<>(memory); var actual=display.survey();
                 memory.clear();
-                if(!display.survey().sealed().contains(anchor)) memory.add(anchor);
-                memory.addAll(display.pocket());
-                if (display.modeled()==null) {
-                    memory.addAll(display.survey().bridges());
-                    memory.addAll(display.survey().unseenHistory());
-                    // A wall that blocks the current view isn't evidence that remembered water is gone.
-                    if (display.partial()) for (var p:old) {
-                        if (memory.size()>=WaterSurvey.CAP*2) break;
-                        if (!display.survey().sealed().contains(p)) memory.add(p);
-                    }
+                if(!actual.sealed().contains(anchor)) memory.add(anchor);
+                memory.addAll(actual.water()); memory.addAll(actual.bridges()); memory.addAll(actual.unseenHistory());
+                if(display.partial()) for(var p:old) {
+                    if(memory.size()>=WaterSurvey.CAP*2) break;
+                    if(!actual.sealed().contains(p)) memory.add(p);
                 }
-
+                var observed=new HashSet<>(actual.cells().keySet());
+                for(var spot:last.spots()) { observed.add(spot.pos()); observed.add(spot.support()); }
+                changes.retain(p->observed.contains(p)||memory.contains(p)||Arrays.stream(SIDES).anyMatch(d->memory.contains(p.relative(d))));
             } catch (CancellationException ignored) {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt(); clear(); return;
@@ -212,24 +229,18 @@ final class AreaPlanner {
                 org.slf4j.LoggerFactory.getLogger("sponge-planner").error("Could not plan this water area",e.getCause());
                 clear(); return;
             }
-            pending = null; refreshAt = clock + 18;
+            pending=null;
         }
-        if (pending != null || clock < refreshAt) return;
+        if (!needsSurvey || pending != null || clock < refreshAt) return;
         if (capture == null) {
-            eye = now;
-            var seeds = new ArrayList<>(memory);
-            seeds.sort(Comparator.comparingDouble(anchor::distSqr));
-            capture = new Capture(mc,anchor,seeds,eye);
+            dirtySince=-1;
+            var seeds=new ArrayList<>(memory); seeds.sort(Comparator.comparingDouble(anchor::distSqr));
+            capture = new Capture(mc,anchor,seeds,mc.player.getEyePosition(),changes); surveys++;
         }
         if (capture.advance(mc)) {
-            var map = capture.survey.result();
-            var candidates = capture.spots();
-            Map<BlockPos,Float> heights = Map.copyOf(capture.visible.heights());
-            var snapshot = new Snapshot(map,candidates,heights,divider);
-            capture = null;
-            if (display != null && snapshot.equals(last)) { refreshAt = clock + 18; return; }
-            last = snapshot;
-            pending = WORKER.submit(() -> DrainRoute.plan(map,candidates,heights,snapshot.divider));
+            var map=capture.survey.result();
+            last=new Snapshot(map,capture.spots(),Map.copyOf(capture.visible.heights()));
+            capture=null; needsSurvey=false; submit();
         }
     }
 
@@ -239,9 +250,9 @@ final class AreaPlanner {
         final Vec3 eye;
         final ArrayList<DrainRoute.Spot> valid = new ArrayList<>();
         private Iterator<BlockPos> checks;
-        Capture(Minecraft mc, BlockPos anchor, List<BlockPos> seeds, Vec3 eye) {
+        Capture(Minecraft mc, BlockPos anchor, List<BlockPos> seeds, Vec3 eye, SurveyChanges<net.minecraft.world.level.block.state.BlockState> changes) {
             this.eye = eye;
-            visible = new VisibleWater(mc.level, mc.player, eye, true);
+            visible = new VisibleWater(mc.level, mc.player, eye, true, changes::observe);
             survey = new WaterSurvey(anchor,SpongePlanner.SETTINGS.areaRadius,WaterSurvey.CAP,seeds,visible,visible::dryPassage);
         }
 
@@ -270,7 +281,7 @@ final class AreaPlanner {
                 var p = checks.next();
                 if (mc.level.hasChunkAt(p) && mc.level.getBlockState(p).canBeReplaced()) {
                     var spot = spot(mc,eye,p);
-                    if (spot != null) valid.add(spot);
+                    if (spot != null) { visible.observeSupport(spot.support()); valid.add(spot); }
                 }
             }
             return !checks.hasNext();
