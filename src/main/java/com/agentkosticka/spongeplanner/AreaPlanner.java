@@ -40,14 +40,16 @@ final class AreaPlanner {
     private Future<DrainRoute.Result> pending;
     private DrainRoute.Result display;
     private DrainRoute.Divider divider;
-    private int refreshAt, dirtySince=-1, radius;
+    private int refreshAt, dirtySince=-1, maxWaterBlocks;
+    private final Set<ChunkKey> surveyChunks=new HashSet<>();
+    private record ChunkKey(int x,int z) { ChunkKey(BlockPos p){this(p.getX()>>4,p.getZ()>>4);} }
     private int deltaAt, deltaStart=-1, settleUntil, verifyAt;
     private boolean projected;
     private final Map<BlockPos,Delta> deltas=new LinkedHashMap<>();
     private final Set<BlockPos> expectedDry=new LinkedHashSet<>(), allowedRefill=new LinkedHashSet<>(), allowedRenewal=new LinkedHashSet<>();
     private record Delta(WaterObservation before,WaterObservation after) {}
     private boolean renewal;
-    private boolean needsSurvey=true, visible, distant, unavailable;
+    private boolean needsSurvey=true, visible, unavailable;
     private int recheckAt;
     private int surveys; // For the native regression probe; never used to decide when to survey.
     private WallGuide guide;
@@ -59,7 +61,8 @@ final class AreaPlanner {
 
     private AreaPlanner(ClientLevel level, BlockPos anchor) {
         this.level = level; this.anchor = anchor.immutable(); memory.add(this.anchor);
-        radius=SpongePlanner.SETTINGS.areaRadius; renewal=SpongePlanner.SETTINGS.assumeSourceRenewal; refreshAt=clock;
+        surveyChunks.add(new ChunkKey(anchor));
+        maxWaterBlocks=SpongePlanner.SETTINGS.maxWaterBlocks; renewal=SpongePlanner.SETTINGS.assumeSourceRenewal; refreshAt=clock;
     }
 
     static boolean selected() { return selected != null; }
@@ -68,7 +71,6 @@ final class AreaPlanner {
         return selected==null || selected.guide==null || selected.display==null || selected.display.modeled()==null ? null : selected.display;
     }
     static boolean hasDivider() { return selected != null && selected.divider != null; }
-    static boolean distant() { return selected!=null && selected.distant; }
     static boolean unavailable() { return selected!=null && selected.unavailable; }
     static boolean remembered() { return selected!=null && (selected.changes.hasUnverified()
             || selected.last!=null && selected.last.remembered()); }
@@ -88,8 +90,8 @@ final class AreaPlanner {
         hintLevel=null;
         if(!SpongePlanner.SETTINGS.enabled) { clear(); return; }
         if(selected==null) return;
-        if(selected.radius!=SpongePlanner.SETTINGS.areaRadius) {
-            selected.radius=SpongePlanner.SETTINGS.areaRadius; selected.requestSurvey(false);
+        if(selected.maxWaterBlocks!=SpongePlanner.SETTINGS.maxWaterBlocks) {
+            selected.maxWaterBlocks=SpongePlanner.SETTINGS.maxWaterBlocks; selected.cancel(); selected.requestSurvey(false);
         }
         if(selected.renewal!=SpongePlanner.SETTINGS.assumeSourceRenewal) {
             selected.renewal=SpongePlanner.SETTINGS.assumeSourceRenewal; selected.replan();
@@ -163,13 +165,12 @@ final class AreaPlanner {
             return false;
         }
         selectHint=false; hintLevel=null;
-        selected.distant=mc.player.distanceToSqr(Vec3.atCenterOf(selected.anchor))>32*32;
-        selected.unavailable=!VisibleWater.chunkLoaded(mc.level,selected.anchor);
-        selected.visible=active && !selected.distant && !selected.unavailable;
+        selected.unavailable=!selected.hasLoadedSurveyChunk();
+        selected.visible=active && !selected.unavailable;
         if (!selected.visible) {
             // Hiding the HUD or switching tools pauses work, not the survey. Block updates
             // are still queued and checked when a dry sponge is held again.
-            if (!selected.distant && !selected.unavailable && selected.canBuildGuide(mc)) {
+            if (!selected.unavailable && selected.canBuildGuide(mc)) {
                 if (selected.guide==null || clock%3==0) selected.measureWall(mc);
                 return true;
             }
@@ -178,6 +179,14 @@ final class AreaPlanner {
         selected.guide=null;
         selected.advance(mc);
         return true;
+    }
+
+    private boolean hasLoadedSurveyChunk() {
+        // A long survey can extend far beyond the original seed. Pause only if
+        // none of its previously observed chunks are currently available.
+        if(VisibleWater.chunkLoaded(level,anchor))return true;
+        for(var c:surveyChunks)if(level.getChunkSource().hasChunk(c.x(),c.z()))return true;
+        return false;
     }
 
     private boolean canBuildGuide(Minecraft mc) {
@@ -200,11 +209,11 @@ final class AreaPlanner {
     }
 
     private static BlockPos aimAtWater(Minecraft mc) {
-        Vec3 start = mc.player.getEyePosition(), end = start.add(mc.player.getViewVector(1).scale(16));
+        Vec3 start = mc.player.getEyePosition(), end = start.add(mc.player.getViewVector(1).scale((mc.options.getEffectiveRenderDistance()+1)*16.0));
         if (!VisibleWater.loaded(mc.level,start,end)) {
             // Water in the last loaded chunk is still selectable; don't raycast into the missing one.
             double low=0, high=1;
-            for (int i=0;i<9;i++) {
+            for (int i=0;i<12;i++) {
                 double mid=(low+high)*.5;
                 if (VisibleWater.loaded(mc.level,start,start.lerp(end,mid))) low=mid; else high=mid;
             }
@@ -272,6 +281,7 @@ final class AreaPlanner {
                 memory.clear();
                 if(!actual.sealed().contains(anchor)) memory.add(anchor);
                 memory.addAll(actual.water()); memory.addAll(actual.bridges()); memory.addAll(actual.unseenHistory());
+                surveyChunks.clear();for(var p:memory)surveyChunks.add(new ChunkKey(p));
                 var observed=new HashSet<>(actual.cells().keySet());
                 for(var v:spots.values()) { observed.add(v.spot().pos()); observed.add(v.spot().support()); }
                 java.util.function.Predicate<BlockPos> relevant=p->observed.contains(p)||memory.contains(p)
@@ -290,7 +300,7 @@ final class AreaPlanner {
         if (capture == null) {
             dirtySince=-1; needsSurvey=false;
             var seeds=new ArrayList<>(memory); seeds.sort(Comparator.comparingDouble(anchor::distSqr));
-            capture = new Capture(mc,anchor,seeds,mc.player.getEyePosition(),changes,knowledge,spots); surveys++;
+            capture = new Capture(mc,anchor,maxWaterBlocks,seeds,mc.player.getEyePosition(),changes,knowledge,spots,surveyChunks); surveys++;
         }
         if (capture.advance(mc)) {
             var map=capture.survey.result(); var remembered=!capture.visible.remembered().isEmpty();
@@ -390,14 +400,14 @@ final class AreaPlanner {
         final Map<BlockPos,VerifiedSpot> valid = new LinkedHashMap<>();
         final Map<BlockPos,VerifiedSpot> previousSpots;
         private Iterator<BlockPos> checks;
-        Capture(Minecraft mc, BlockPos anchor, List<BlockPos> seeds, Vec3 eye,
+        Capture(Minecraft mc, BlockPos anchor, int maxWaterBlocks, List<BlockPos> seeds, Vec3 eye,
                 SurveyChanges<net.minecraft.world.level.block.state.BlockState> changes,
-                Map<BlockPos,WaterObservation> knowledge,Map<BlockPos,VerifiedSpot> previousSpots) {
+                Map<BlockPos,WaterObservation> knowledge,Map<BlockPos,VerifiedSpot> previousSpots,Set<ChunkKey> surveyChunks) {
             this.eye = eye; this.previousSpots=previousSpots;
             visible = new VisibleWater(mc.level, mc.player, eye, true,knowledge,(p,o)-> {
-                knowledge.put(p,o); changes.observe(p,o.state());
+                knowledge.put(p,o); changes.observe(p,o.state());surveyChunks.add(new ChunkKey(p));
             },changes::frontier);
-            survey = new WaterSurvey(anchor,SpongePlanner.SETTINGS.areaRadius,WaterSurvey.CAP,seeds,visible,visible::dryPassage);
+            survey = new WaterSurvey(anchor,maxWaterBlocks,seeds,visible,visible::dryPassage);
         }
 
         boolean advance(Minecraft mc) {

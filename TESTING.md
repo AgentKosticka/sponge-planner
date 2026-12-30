@@ -21,3 +21,7 @@ Use the separate JVM flag `-Dsponge.routeProbe=true` in a fresh test world. The 
 ## Source-aware drainage and HUD position
 
 `-Dsponge.drainageProbe=true` runs actual vanilla source-conversion fixtures with the rule enabled and disabled, a two-source channel and waterlogged slab, then builds an elevated source above a large floor and waits for normal fluid ticks to create its puddle. It uses J to select the connected client-visible water, verifies one planned sponge actually reaches the sole source, measures fractional GUI transforms during small camera motions without a new survey, uses the sponge at the recommended support and waits for the entire actual puddle to decay. `-Dsponge.hudProbe=true` enters the real Cloth overlay configuration, opens the HUD reposition screen, drags the shared panel, tests cancellation and clamping on resize, saves, reloads and resets the stored position.
+
+## Adjustable survey count
+
+`-Dsponge.capProbe=true` builds an actual continuous, 97-block-long channel. Through the real Cloth config it sets the maximum to 64 and checks the capped water count and HUD warning. Increasing it to 128 yields all 97 blocks including both ends, with exactly one new survey. Moving more than 32 blocks from the initial selection leaves the same forecast pinned. The unit suite also checks a 300-block channel, the maximum 8,192-cell bounded traversal, and migration from the old radius config.

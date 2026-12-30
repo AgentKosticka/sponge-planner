@@ -245,9 +245,22 @@ final class DrainRoute {
     private static Divider suggest(WaterSurvey.MapView map) {
         Divider best = null; double bestCost = Double.POSITIVE_INFINITY;
         for (boolean xAxis : new boolean[]{true, false}) {
-            int min = Integer.MAX_VALUE, max = Integer.MIN_VALUE;
-            for (var p : map.water()) { int k = coordinate(p, xAxis); min = Math.min(min,k); max = Math.max(max,k); }
-            for (int k = min+1; k < max; k++) {
+            var planes=new TreeMap<Integer,Integer>();
+            for(var p:map.water())planes.merge(coordinate(p,xAxis),1,Integer::sum);
+            if(planes.size()<3)continue;
+            int min=planes.firstKey(),max=planes.lastKey();
+            // Compare a bounded spread of actual water cross-sections, preferring
+            // narrow throats without scanning coordinate gaps in long bodies.
+            var eligible=planes.entrySet().stream().filter(e->e.getKey()>min&&e.getKey()<max)
+                    .sorted(Comparator.<Map.Entry<Integer,Integer>>comparingInt(Map.Entry::getValue).thenComparingInt(Map.Entry::getKey)).toList();
+            var candidates=new LinkedHashSet<Integer>();
+            if(eligible.size()<=128)eligible.forEach(e->candidates.add(e.getKey()));
+            else {
+                for(int i=0;i<64;i++)candidates.add(eligible.get(i).getKey());
+                var spatial=eligible.stream().map(Map.Entry::getKey).sorted().toList();
+                for(int i=0;i<64;i++)candidates.add(spatial.get((int)((long)i*(spatial.size()-1)/63)));
+            }
+            for(int k:candidates) {
                 interrupted();
                 Split s = split(map, xAxis, k);
                 if (s == null || !Collections.disjoint(s.pocket, map.open())) continue;

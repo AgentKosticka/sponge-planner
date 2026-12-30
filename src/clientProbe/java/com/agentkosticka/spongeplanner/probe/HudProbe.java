@@ -1,6 +1,7 @@
 package com.agentkosticka.spongeplanner.probe;
 
 import com.agentkosticka.spongeplanner.GameProbe;
+import com.agentkosticka.spongeplanner.CapGameProbe;
 import com.agentkosticka.spongeplanner.RouteGameProbe;
 import com.agentkosticka.spongeplanner.DrainageGameProbe;
 import net.minecraft.util.FormattedCharSequence;
@@ -16,9 +17,15 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class HudProbe {
     @Inject(method="text(Lnet/minecraft/client/gui/Font;Lnet/minecraft/util/FormattedCharSequence;IIIZ)V",at=@At("HEAD"))
     private void routeCount(Font font,FormattedCharSequence words,int x,int y,int color,boolean shadow,CallbackInfo info) {
-        if(!Boolean.getBoolean("sponge.routeProbe")&&!Boolean.getBoolean("sponge.areaProbe")&&!Boolean.getBoolean("sponge.drainageProbe")) return;
+        if(!Boolean.getBoolean("sponge.routeProbe")&&!Boolean.getBoolean("sponge.areaProbe")&&!Boolean.getBoolean("sponge.drainageProbe")&&!Boolean.getBoolean("sponge.capProbe")) return;
         var text=new StringBuilder(); words.accept((i,style,cp)->{text.appendCodePoint(cp);return true;});
-        String s=text.toString(); rejectNavigation(s); if(!s.startsWith("Sponges needed:") && !s.startsWith("Sponges planned:")) return;
+        String s=text.toString(); rejectNavigation(s);
+        if(Boolean.getBoolean("sponge.capProbe")&&s.startsWith("Water limit reached:")) {
+            var gui=(GuiGraphicsExtractor)(Object)this;
+            if(x<0||x+font.width(words)>gui.guiWidth()||y<0||y+font.lineHeight>gui.guiHeight())throw new AssertionError("clipped water limit: "+s);
+            CapGameProbe.limitLabel=s;
+        }
+        if(!s.startsWith("Sponges needed:") && !s.startsWith("Sponges planned:")) return;
         var gui=(GuiGraphicsExtractor)(Object)this;
         if(x<0 || x+font.width(words)>gui.guiWidth() || y<0 || y+font.lineHeight>gui.guiHeight()) throw new AssertionError("clipped sponge count: "+s);
         GameProbe.areaSpongeLabel=s; RouteGameProbe.countLabel(s);

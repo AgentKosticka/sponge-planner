@@ -14,7 +14,7 @@ final class PreviewSettings {
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
     boolean enabled = true, compare = true, showWater = true, showEdges = true, showLabel = true;
     boolean showBoundary = true, showRoute = true, showDivider = true, assumeSourceRenewal = true;
-    int opacity = 50, areaRadius = 16;
+    int opacity = 50, maxWaterBlocks = WaterSurvey.DEFAULT_MAX_WATER;
     double hudX=0,hudY=0;
 
     HudPosition hudPosition() { return new HudPosition(hudX,hudY); }
@@ -26,7 +26,7 @@ final class PreviewSettings {
             var result = JSON.fromJson(reader, PreviewSettings.class);
             if (result == null) return new PreviewSettings();
             result.opacity = Math.clamp(result.opacity, 0, 100);
-            result.areaRadius = Math.clamp(result.areaRadius,4,24);
+            result.maxWaterBlocks = Math.clamp(result.maxWaterBlocks,WaterSurvey.MIN_MAX_WATER,WaterSurvey.MAX_MAX_WATER);
             result.setHudPosition(result.hudPosition());
             return result;
         } catch (IOException | JsonParseException e) {

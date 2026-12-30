@@ -38,7 +38,7 @@ final class AreaOverlay {
                 for (var edge : r.lines()) {
                     Vec3 from = edge.alongX() ? new Vec3(edge.from(),edge.y(),edge.across()) : new Vec3(edge.across(),edge.y(),edge.from());
                     Vec3 to = edge.alongX() ? new Vec3(edge.to(),edge.y(),edge.across()) : new Vec3(edge.across(),edge.y(),edge.to());
-                    if (frustum.isVisible(new AABB(from,to).inflate(.02))) {
+                    if (frustum.isVisible(new AABB(from,to).inflate(.02)) && VisibleWater.loaded(mc.level,from,to)) {
                         Gizmos.line(from,to,color(edge.open() ? AMBER : SEA,a),1.5f);
                         if (++count == 480) break;
                     }
@@ -52,7 +52,7 @@ final class AreaOverlay {
             if (r.steps().isEmpty()) return;
             for (var face : r.faces()) {
                 if (face.risk() ? !s.showEdges : !s.showWater) continue;
-                if (frustum.isVisible(new AABB(face.lo(),face.hi()).inflate(.02))) {
+                if (frustum.isVisible(new AABB(face.lo(),face.hi()).inflate(.02)) && VisibleWater.loaded(mc.level,face.lo(),face.hi())) {
                     int c = face.risk() ? AMBER : WATER;
                     Gizmos.rect(face.lo(),face.hi(),face.side(),GizmoStyle.fill(color(c,Math.max(1,a/(face.risk()?2:3)))));
                 }
@@ -60,7 +60,7 @@ final class AreaOverlay {
             var markers=RouteDisplay.marked(r,s.showRoute);
             for (int i = markers.size()-1; i >= 0; i--) {
                 var p = markers.get(i).spot().pos(); var b = new AABB(p).inflate(.016);
-                if (!frustum.isVisible(b)) continue;
+                if (!frustum.isVisible(b) || !VisibleWater.chunkLoaded(mc.level,p)) continue;
                 int c = i == 0 ? GOLD : CHALK;
                 Gizmos.cuboid(b,GizmoStyle.strokeAndFill(color(c,a),i==0?3f:1.5f,color(c,Math.max(1,a/(i==0?3:7)))));
                 double x = p.getX()+.5, y = p.getY()+1.035, z = p.getZ()+.5;
@@ -111,7 +111,7 @@ final class AreaOverlay {
 
     private static void wallMarker(BlockPos p,Frustum frustum,int a) {
         var b=new AABB(p).deflate(.015);
-        if (!frustum.isVisible(b)) return;
+        if (!frustum.isVisible(b) || !VisibleWater.chunkLoaded(Minecraft.getInstance().level,p)) return;
         Gizmos.cuboid(b,GizmoStyle.strokeAndFill(color(AMBER,a),2f,color(AMBER,Math.max(1,a/3))));
         // The X lies on the upper face, where it stays visible above water.
         double y=b.maxY+.02;
@@ -139,7 +139,7 @@ final class AreaOverlay {
             rows.add(HudFeedback.clearRow(key,AreaPlanner.keyReady()));
         } else {
             rows=HudFeedback.areaRows(r,AreaPlanner.remembered(),AreaPlanner.refreshing(),AreaPlanner.settling(),
-                    AreaPlanner.projected(),AreaPlanner.distant(),AreaPlanner.unavailable(),s.showDivider,key,mc.options.keyShift.getTranslatedKeyMessage(),AreaPlanner.keyReady());
+                    AreaPlanner.projected(),AreaPlanner.unavailable(),s.showDivider,key,mc.options.keyShift.getTranslatedKeyMessage(),AreaPlanner.keyReady());
         }
         // A small screen-space reticle stays legible through transparent water. Ray-check
         // the intended surface each frame; never put the reticle over a solid obstruction.

@@ -12,14 +12,14 @@ import static org.junit.jupiter.api.Assertions.*;
 
 final class WaterAreaTest {
     static final BlockPos O = BlockPos.ZERO;
-    static WaterSurvey.MapView survey(BlockPos seed,int range,int cap,List<BlockPos> starts,Function<BlockPos,SpongeSearch.Cell> view) {
-        var s = new WaterSurvey(seed,range,cap,starts,view);
+    static WaterSurvey.MapView survey(BlockPos seed,int cap,List<BlockPos> starts,Function<BlockPos,SpongeSearch.Cell> view) {
+        var s = new WaterSurvey(seed,cap,starts,view);
         for (int i=0;i<20000 && s.result()==null;i++) s.advance(1);
         assertNotNull(s.result());
         return s.result();
     }
     static WaterSurvey.MapView room(Set<BlockPos> wet) {
-        return survey(O,16,WaterSurvey.CAP,List.of(O),p -> wet.contains(p)?OPEN_WATER:DRY);
+        return survey(O,WaterSurvey.DEFAULT_MAX_WATER,List.of(O),p -> wet.contains(p)?OPEN_WATER:DRY);
     }
     static DrainRoute.Result route(WaterSurvey.MapView map) {
         return DrainRoute.plan(map,map.water().stream().map(p->new DrainRoute.Spot(p,p.below(),true)).toList(),Map.of(),null);
@@ -34,7 +34,7 @@ final class WaterAreaTest {
     }
 
     @Test void unknownAndKnownContinuationAreDifferent() {
-        var m=survey(O,4,50,List.of(O),p->{
+        var m=survey(O,5,List.of(O),p->{
             if (p.equals(O.north())) return UNKNOWN;
             if (p.equals(O.north(2))) fail("survey crossed occlusion");
             return p.getY()==0 && p.getZ()==0 && p.getX()>=0 ? OPEN_WATER : DRY;
@@ -43,8 +43,26 @@ final class WaterAreaTest {
         assertTrue(route(m).partial()); assertTrue(route(m).open());
     }
 
+    @Test void longConnectedWaterUsesOnlyTheWaterCountLimit() {
+        var corridor=(Function<BlockPos,SpongeSearch.Cell>)p->p.getY()==0&&p.getZ()==0&&p.getX()>=0&&p.getX()<300?OPEN_WATER:DRY;
+        var full=survey(O,512,List.of(O),corridor);
+        assertEquals(300,full.water().size());assertTrue(full.water().contains(O.east(299)));assertTrue(full.open().isEmpty());
+        var capped=survey(O,64,List.of(O),corridor);
+        assertEquals(64,capped.water().size());assertEquals(Set.of(O.east(63)),capped.open());
+        var expanded=survey(O,128,List.of(O),corridor);
+        assertEquals(128,expanded.water().size());assertTrue(expanded.open().contains(O.east(127)));
+    }
+
+    @Test void maximumCapKeepsTerrainReadsBounded() {
+        var reads=new AtomicInteger();int cap=WaterSurvey.MAX_MAX_WATER;
+        var scan=new WaterSurvey(O,cap,List.of(O),p->{reads.incrementAndGet();return OPEN_WATER;});
+        while(scan.result()==null)assertTrue(scan.advance(128)<=128);
+        assertEquals(cap,scan.result().water().size());assertFalse(scan.result().open().isEmpty());
+        assertTrue(reads.get()<=6*cap+1,"survey inspected unbounded terrain");
+    }
+
     @Test void denseOpenAreaHasBoundedWorkNoClaimOfOceanVolume() {
-        var n=new AtomicInteger(); var scan=new WaterSurvey(O,16,80,List.of(O),p->{n.incrementAndGet();return OPEN_WATER;});
+        var n=new AtomicInteger(); var scan=new WaterSurvey(O,80,List.of(O),p->{n.incrementAndGet();return OPEN_WATER;});
         while(scan.result()==null) {
             int before=n.get(); assertTrue(scan.advance(5)<=5); assertTrue(n.get()-before<=5);
         }
@@ -53,7 +71,7 @@ final class WaterAreaTest {
     }
 
     @Test void whenOriginDriesFindsPreviouslySeenWaterNotAnUnseenRoom() {
-        var s=survey(O,8,50,List.of(O,O.east(2),O.east(3)),p->p.equals(O.east(2))||p.equals(O.east(3))||p.equals(O.west(2))?OPEN_WATER:DRY);
+        var s=survey(O,50,List.of(O,O.east(2),O.east(3)),p->p.equals(O.east(2))||p.equals(O.east(3))||p.equals(O.west(2))?OPEN_WATER:DRY);
         assertEquals(O.east(2),s.seed()); assertEquals(Set.of(O.east(2),O.east(3)),s.water());
     }
 
@@ -83,7 +101,7 @@ final class WaterAreaTest {
     }
 
     @Test void noPlacementOnWaterloggedSlabWithoutAccessibleSupport() {
-        var m=survey(O,8,48,List.of(O),p->p.equals(O)?WATERLOGGED:DRY);
+        var m=survey(O,48,List.of(O),p->p.equals(O)?WATERLOGGED:DRY);
         var r=DrainRoute.plan(m,List.of(),Map.of(),null);
         assertEquals(1,r.unplanned()); assertTrue(r.steps().isEmpty());
         var fromSide=DrainRoute.plan(m,List.of(new DrainRoute.Spot(O.east(),O.east().below(),true)),Map.of(),null);
@@ -132,12 +150,12 @@ final class WaterAreaTest {
         Set<BlockPos> water=new HashSet<>(); for(var p:originals)if(Math.abs(p.getX())>6)water.add(p);
         var unknown=O.above(2); // A puddle outside the original drain must not appear through dry ground.
         var fake=(Function<BlockPos,SpongeSearch.Cell>)p->water.contains(p)||p.equals(unknown)?OPEN_WATER:DRY;
-        var split=new WaterSurvey(O,16,WaterSurvey.CAP,originals,fake,originals::contains);
+        var split=new WaterSurvey(O,WaterSurvey.DEFAULT_MAX_WATER,originals,fake,originals::contains);
         while(split.result()==null)split.advance(4);
         var mapped=split.result(); assertEquals(water,mapped.water()); assertEquals(13,mapped.bridges().size());
         var route=route(mapped); assertEquals(2,route.pockets()); assertNull(route.suggestion());
         assertEquals(2,route.steps().size()); assertEquals(0,route.unplanned());
-        var wall=new WaterSurvey(O,16,WaterSurvey.CAP,originals,fake,p->originals.contains(p)&&!p.equals(O.east(4)));
+        var wall=new WaterSurvey(O,WaterSurvey.DEFAULT_MAX_WATER,originals,fake,p->originals.contains(p)&&!p.equals(O.east(4)));
         while(wall.result()==null)wall.advance(4);
         assertEquals(water.stream().filter(p->p.getX()<0).collect(java.util.stream.Collectors.toSet()),wall.result().water());
         assertFalse(wall.result().bridges().contains(O.east(4)));
@@ -145,21 +163,21 @@ final class WaterAreaTest {
 
     @Test void occludedOldGapPreservesOnlyIndependentlyVisibleOldWater() {
         List<BlockPos> past=List.of(O,O.east(),O.east(2),O.east(3));
-        var s=new WaterSurvey(O,8,50,past,p->p.equals(O.east())?UNKNOWN:
+        var s=new WaterSurvey(O,50,past,p->p.equals(O.east())?UNKNOWN:
                 p.equals(O.east(3)) || p.equals(O.east().north())?OPEN_WATER:DRY,past::contains);
         while(s.result()==null)s.advance(2);
         // North of the hidden former water is outside the selection. Only the known end is counted.
         assertEquals(Set.of(O.east(3)),s.result().water());
         assertEquals(Set.of(O.east()),s.result().unseenHistory());
         assertTrue(route(s.result()).partial());
-        var wall=new WaterSurvey(O,8,50,past,p->p.equals(O.east(3))?OPEN_WATER:DRY,p->!p.equals(O.east()));
+        var wall=new WaterSurvey(O,50,past,p->p.equals(O.east(3))?OPEN_WATER:DRY,p->!p.equals(O.east()));
         while(wall.result()==null)wall.advance(2);
         assertTrue(wall.result().water().isEmpty()); assertEquals(Set.of(O.east()),wall.result().sealed());
     }
 
     @Test void aStillHiddenFormerWetEndpointIsNeverCountedAsWater() {
         List<BlockPos> past=List.of(O,O.east(),O.east(2));
-        var s=new WaterSurvey(O,8,50,past,p->p.equals(O)?DRY:UNKNOWN,past::contains);
+        var s=new WaterSurvey(O,50,past,p->p.equals(O)?DRY:UNKNOWN,past::contains);
         while(s.result()==null)s.advance(2);
         assertTrue(s.result().water().isEmpty()); assertTrue(route(s.result()).partial());
     }

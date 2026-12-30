@@ -28,10 +28,10 @@ final class HudFeedback {
     }
 
     static List<Row> areaRows(DrainRoute.Result r,boolean remembered,boolean refreshing,boolean settling,
-                              boolean projected,boolean distant,boolean unavailable,boolean showDivider,Component key,Component shift,boolean keyReady){
+                              boolean projected,boolean unavailable,boolean showDivider,Component key,Component shift,boolean keyReady){
         var rows=new ArrayList<Row>();
-        if(r==null||distant||unavailable) {
-            rows.add(row(SEA,distant?"area.distant":unavailable?"area.unavailable":"area.scanning"));
+        if(r==null||unavailable) {
+            rows.add(row(SEA,unavailable?"area.unavailable":"area.scanning"));
         } else {
             boolean trial=r.modeled()!=null;
             if(projected) rows.add(row(trial?AMBER:SEA,trial?"area.projected_wall":"area.projected",r.pocket().size()));
@@ -53,7 +53,7 @@ final class HudFeedback {
                 if(!next.settling().isEmpty()) rows.add(row(CHALK,"area.settling",next.settling().size()));
             }
             if(r.unplanned()>0) rows.add(row(AMBER,"area.uncovered",r.unplanned()));
-            if(r.open()) rows.add(row(AMBER,"area.open"));
+            if(r.open()) rows.add(row(AMBER,"area.open",r.survey().water().size()));
             if(remembered) rows.add(row(AMBER,"area.remembered"));
             else if(!r.open()&&r.partial()) rows.add(row(AMBER,"area.unknown_blocks"));
             if(r.refill()) rows.add(row(AMBER,r.drainage()!=null&&r.drainage().renewalRisk()?"area.renewal_risk":"area.refill_notice"));

@@ -39,22 +39,22 @@ class HudFeedbackTest {
         assertEquals(List.of("area.bind"),keys(HudFeedback.spotRows(null,false,KEY,false)));
     }
     @Test void pinnedAreaUsesCountsAndKeepsClearShortcutEvenWithDividerSuggestion() {
-        var rows=HudFeedback.areaRows(sample(false,false,false,false),false,false,false,false,false,false,true,KEY,SHIFT,true);
+        var rows=HudFeedback.areaRows(sample(false,false,false,false),false,false,false,false,false,true,KEY,SHIFT,true);
         assertEquals(List.of("area.header","area.sponges_needed","area.next_drain","area.try_divider","area.clear"),keys(rows));
         assertEquals(2,args(rows,"area.next_drain")[0]);
         assertEquals(KEY,args(rows,"area.clear")[0]);
-        var trial=HudFeedback.areaRows(sample(false,false,true,false),false,false,false,false,false,false,true,KEY,SHIFT,true);
+        var trial=HudFeedback.areaRows(sample(false,false,true,false),false,false,false,false,false,true,KEY,SHIFT,true);
         assertEquals(List.of("area.hypothetical","area.sponges_needed","area.wall_one","area.next_drain","area.live","area.clear"),keys(trial));
     }
     @Test void projectedAndRefreshingRoutesKeepTheirCountsWithoutClaimingLiveWater() {
         var route=sample(true,true,false,false);
-        var rows=HudFeedback.areaRows(route,true,true,true,true,false,false,true,KEY,SHIFT,true);
+        var rows=HudFeedback.areaRows(route,true,true,true,true,false,true,KEY,SHIFT,true);
         assertTrue(keys(rows).containsAll(List.of("area.projected","area.sponges_planned","area.next_drain","area.remembered","area.refill_notice","area.clear")));
         assertFalse(keys(rows).contains("area.scanning")); assertFalse(keys(rows).contains("area.water_settling"));
         assertEquals(2,args(rows,"area.projected")[0]); assertEquals(1,args(rows,"area.sponges_planned")[0]);
-        var empty=HudFeedback.areaRows(sample(false,false,false,true),false,false,true,true,false,false,false,KEY,SHIFT,true);
+        var empty=HudFeedback.areaRows(sample(false,false,false,true),false,false,true,true,false,false,KEY,SHIFT,true);
         assertTrue(keys(empty).contains("area.water_settling")); assertFalse(keys(empty).contains("area.dry"));
-        var unavailable=HudFeedback.areaRows(route,false,true,false,false,false,true,true,KEY,SHIFT,true);
+        var unavailable=HudFeedback.areaRows(route,false,true,false,false,true,true,KEY,SHIFT,true);
         assertEquals(List.of("area.unavailable","area.clear"),keys(unavailable));
     }
 }

@@ -78,7 +78,7 @@ public final class RouteGameProbe {
             if(Math.abs(mc.player.getY()-(origin.getY()+13))>.25) {
                 if(tick%12==0) server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(origin.getX()+.5,origin.getY()+13,origin.getZ()+.5));return;
             }
-            if(HALF>9) { SpongePlanner.SETTINGS.areaRadius=24;mc.options.fov().set(100); }
+            if(HALF>9) { SpongePlanner.SETTINGS.maxWaterBlocks=WaterSurvey.DEFAULT_MAX_WATER;mc.options.fov().set(100); }
             aim(mc,Vec3.atCenterOf(origin));
             if(tick>50 && mc.player.getMainHandItem().is(Items.SPONGE) && AreaPlanner.showSelectHint()) { click(SpongePlanner.areaKey); phase=1; changed=tick; }
         } else if(phase==1 && r!=null) {
