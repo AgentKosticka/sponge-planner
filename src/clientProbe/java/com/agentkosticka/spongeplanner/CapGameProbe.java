@@ -66,7 +66,7 @@ public final class CapGameProbe {
         }else if(phase==2&&r!=null){
             require(r.pocket().size()==64&&r.open(),"configured 64-cell limit failed: "+r.pocket().size()+" open="+r.open());
             require(AreaPlanner.surveyCount()==1,"capped survey occurred repeatedly");
-            if(!"Water limit reached: 64 blocks".equals(limitLabel))return;
+            if(!"Water left: 64+ blocks".equals(limitLabel))return;
             Screenshot.grab(mc.gameDirectory,"cap-64.png",mc.gameRenderer.mainRenderTarget(),1,msg->{});
             pinned=r;limitLabel=null;setLimit(mc,128);phase=3;changed=tick;
         }else if(phase==3&&r!=null){

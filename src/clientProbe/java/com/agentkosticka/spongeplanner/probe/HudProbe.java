@@ -20,7 +20,7 @@ abstract class HudProbe {
         if(!Boolean.getBoolean("sponge.routeProbe")&&!Boolean.getBoolean("sponge.areaProbe")&&!Boolean.getBoolean("sponge.drainageProbe")&&!Boolean.getBoolean("sponge.capProbe")) return;
         var text=new StringBuilder(); words.accept((i,style,cp)->{text.appendCodePoint(cp);return true;});
         String s=text.toString(); rejectNavigation(s);
-        if(Boolean.getBoolean("sponge.capProbe")&&s.startsWith("Water limit reached:")) {
+        if(Boolean.getBoolean("sponge.capProbe")&&s.startsWith("Water left:")&&s.contains("+ blocks")) {
             var gui=(GuiGraphicsExtractor)(Object)this;
             if(x<0||x+font.width(words)>gui.guiWidth()||y<0||y+font.lineHeight>gui.guiHeight())throw new AssertionError("clipped water limit: "+s);
             CapGameProbe.limitLabel=s;
@@ -40,7 +40,7 @@ abstract class HudProbe {
     private void label(Font font, Component label, int x, int y, int color, CallbackInfo info) {
         String text = label.getString();
         rejectNavigation(text);
-        if(text.endsWith(": survey water")) {
+        if(text.endsWith(" to survey")) {
             GameProbe.areaHintVisible=true;
             var gui=(GuiGraphicsExtractor)(Object)this;
             if(x-font.width(label)/2<0 || x+(font.width(label)+1)/2>gui.guiWidth() || y<0 || y+font.lineHeight>gui.guiHeight())
@@ -54,7 +54,7 @@ abstract class HudProbe {
         else GameProbe.countsVisible = true;
     }
     private static void rejectNavigation(String text) {
-        if(text.startsWith("Aim ")||text.startsWith("Move closer to yellow")||text.startsWith("Placement lined up")
+        if(text.equals("Refill likely")||text.startsWith("Aim ")||text.startsWith("Move closer to yellow")||text.startsWith("Placement lined up")
                 ||text.startsWith("Turn around toward yellow")||text.startsWith("Partial view"))
             throw new AssertionError("Obsolete directional HUD label: "+text);
     }

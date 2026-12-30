@@ -23,4 +23,18 @@ final class WaterCapSettingsTest {
         Files.writeString(f,"{\"maxWaterBlocks\":999999}");
         assertEquals(WaterSurvey.MAX_MAX_WATER, PreviewSettings.load(f).maxWaterBlocks);
     }
+
+    @Test void waterClickSettingsRoundTripIndependently() throws Exception {
+        var path=temp.resolve("pace.json");
+        var settings=PreviewSettings.load(path);
+        assertTrue(settings.assumeSourceRenewal);
+        assertTrue(settings.midairClick && settings.midairPlanning);
+        settings.midairClick=false;settings.maxWaterBlocks=2048;
+        settings.save(path);
+        var saved=PreviewSettings.load(path);
+        assertTrue(saved.assumeSourceRenewal);
+        assertTrue(saved.midairPlanning);
+        assertFalse(saved.midairClick);
+        assertEquals(2048,saved.maxWaterBlocks);
+    }
 }

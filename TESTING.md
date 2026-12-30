@@ -29,3 +29,11 @@ Use the separate JVM flag `-Dsponge.routeProbe=true` in a fresh test world. The 
 ## Actual settled-water oracle
 
 `-Dsponge.settlementProbe=true` compares the predicted immediate sponge absorption and every final known fluid level against actual vanilla ticks in 2×2, 10×10 and 33×33 pools with source conversion on/off, and a waterlogged slab fixture. The large route probe disables renewal and matches expected water codes after two real hand placements. Add `-Dsponge.partitionProbe=true` with `-Dsponge.routeProbe=true -Dsponge.poolHalf=16` to test a renewing reservoir that should give useful divider guidance instead of a misleading complete count.
+
+## Unsupported placement
+
+Run the disposable route probe with both `-Dsponge.routeProbe=true` and `-Dsponge.waterClickProbe=true`. It builds a two-layer 5×5 pool, checks the suggested cell has no supporting face on any side, checks disabled targeting, then uses a dry sponge with the normal use key and requires a wet sponge on the integrated server and an advanced route.
+
+## Deep pools
+
+Run the integrated settlement probe with `-Dsponge.settlementProbe=true -Dsponge.deepProbe=true`. With source conversion on, the probe compares center and top-corner placements in 12×12×10 and 16×16×12 pools against vanilla. It also executes the planned two-sponge route in a 3×3×14 shaft, waiting for stable water after each placement.

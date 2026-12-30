@@ -37,6 +37,7 @@ public final class GameProbe implements ClientModInitializer {
     int freshScans;
     boolean restoring;
     volatile BlockState original;
+    final DividerGameProbe grid=Boolean.getBoolean("sponge.gridProbe")?new DividerGameProbe():null;
     final SettlementGameProbe settlement=Boolean.getBoolean("sponge.settlementProbe")?new SettlementGameProbe():null;
     final CapGameProbe cap=Boolean.getBoolean("sponge.capProbe")?new CapGameProbe():null;
     final AreaGameProbe area = Boolean.getBoolean("sponge.areaProbe") ? new AreaGameProbe() : null;
@@ -87,6 +88,7 @@ public final class GameProbe implements ClientModInitializer {
         if (!started || mc.player == null || mc.level == null || mc.gui.screen() != null) return;
         var server = mc.getSingleplayerServer();
         require(server != null, "probe may run only in its own integrated world");
+        if(grid!=null){grid.update(mc);return;}
         if(settlement!=null){settlement.update(mc);return;}
         if(cap!=null){cap.update(mc);return;}
         if(drainage!=null) { drainage.update(mc); return; }
@@ -123,10 +125,10 @@ public final class GameProbe implements ClientModInitializer {
         if(!hintWithoutTarget && mc.player.getMainHandItem().is(Items.SPONGE)) {
             mc.player.setXRot(-90);
             if(++skyHintTicks<=3) { areaHintVisible=false; return; }
-            if(!areaHintVisible) { require(skyHintTicks<50,"survey key missing while looking into sky"); return; }
+            require(!areaHintVisible,"unexpected survey hint");
             require(!AreaPlanner.selected() && SpongePlanner.current()==null,"sky fixture unexpectedly had a sponge forecast");
             hintWithoutTarget=true;
-            System.out.println("SPONGE HUD PASS: bound survey shortcut visible with no water or block target");
+            System.out.println("SPONGE HUD PASS: no text without a target");
             return;
         }
         Vec3 aim = Vec3.atCenterOf(focus).add(0, .499, 0).subtract(mc.player.getEyePosition());
@@ -147,8 +149,8 @@ public final class GameProbe implements ClientModInitializer {
             require(mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult currentHit && currentHit.getBlockPos().equals(focus), "test crosshair missed the rim");
             hidden = tick;
             require(observedAlpha == 65 * 255 / 100, "renderer ignored opacity from Cloth");
-            require(SpongePlanner.suggestingNearby() && "Better placement found".equals(aimHint) && countsVisible,
-                    "nearby recommendation must show its neutral label and drain count: " + aimHint);
+            require(SpongePlanner.suggestingNearby() && aimHint==null && !countsVisible,
+                    "unexpected preview text: " + aimHint);
             net.minecraft.client.Screenshot.grab(mc, false);
             System.out.printf("SPONGE RENDER PASS: %d water cells, %d placement and %d water draws, '%s'%n", result.absorbed().size(), marks, waterMarks, aimHint);
             var id = mc.player.getUUID();

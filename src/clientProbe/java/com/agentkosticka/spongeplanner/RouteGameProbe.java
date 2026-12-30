@@ -17,7 +17,8 @@ import java.util.*;
 public final class RouteGameProbe {
     private static final boolean ENABLED=Boolean.getBoolean("sponge.routeProbe");
     private static final boolean PARTITION=Boolean.getBoolean("sponge.partitionProbe");
-    private static final int HALF=Integer.getInteger("sponge.poolHalf",9);
+    private static final boolean WATER_CLICK=Boolean.getBoolean("sponge.waterClickProbe");
+    private static final int HALF=WATER_CLICK?2:Integer.getInteger("sponge.poolHalf",9);
     private static final int GOLD=0xffda63, CHALK=0xe9ece3;
     private static final Map<BlockPos,Integer> marks=new LinkedHashMap<>();
     private static String label;
@@ -78,7 +79,10 @@ public final class RouteGameProbe {
                 var o=new BlockPos(Integer.getInteger("sponge.fixtureX",-8),sp.blockPosition().getY()+24,Integer.getInteger("sponge.fixtureZ",0));
                 for(int x=-HALF-1;x<=HALF+1;x++)for(int z=-HALF-1;z<=HALF+1;z++) {
                     var p=o.offset(x,0,z); boolean rim=Math.abs(x)==HALF+1||Math.abs(z)==HALF+1;
-                    level.setBlock(p.below(),Blocks.PRISMARINE_BRICKS.defaultBlockState(),2);
+                    if(WATER_CLICK){
+                        level.setBlock(p.below(2),Blocks.PRISMARINE_BRICKS.defaultBlockState(),2);
+                        level.setBlock(p.below(),(rim?Blocks.DARK_PRISMARINE:Blocks.WATER).defaultBlockState(),2);
+                    } else level.setBlock(p.below(),Blocks.PRISMARINE_BRICKS.defaultBlockState(),2);
                     level.setBlock(p,(rim?Blocks.DARK_PRISMARINE:Blocks.WATER).defaultBlockState(),2);
                 }
                 sp.getInventory().setItem(0,new ItemStack(Items.SPONGE,32)); sp.inventoryMenu.broadcastChanges();
@@ -94,7 +98,14 @@ public final class RouteGameProbe {
                 if(tick%12==0) server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(origin.getX()+.5,origin.getY()+13,origin.getZ()+.5));return;
             }
             if(HALF>9) { SpongePlanner.SETTINGS.maxWaterBlocks=WaterSurvey.DEFAULT_MAX_WATER;mc.options.fov().set(100); }
+            if(WATER_CLICK && tick<65){
+                mc.player.setXRot(-90);
+                if(tick<60)GameProbe.areaHintVisible=false;
+                else require(!GameProbe.areaHintVisible,"survey prompt over sky");
+                return;
+            }
             aim(mc,Vec3.atCenterOf(origin));
+            if(WATER_CLICK && tick>80)require(GameProbe.areaHintVisible,"missing survey prompt over water");
             if(tick>80 && mc.player.getMainHandItem().is(Items.SPONGE) && AreaPlanner.showSelectHint()) { click(SpongePlanner.areaKey); phase=1; changed=tick; }
         } else if(phase==1 && r!=null) {
             require(r.pocket().size()>=(2*HALF+1)*(2*HALF+1)-21,"big pool survey incomplete: "+r.pocket().size());
@@ -111,12 +122,37 @@ public final class RouteGameProbe {
                 partitionWall=r.suggestion();surveyCount=AreaPlanner.surveyCount();locked=r;
                 mc.options.keyShift.setDown(true);phase=20;changed=tick;return;
             }
+            if(WATER_CLICK){
+                var site=r.steps().getFirst().spot();
+                require(site.midair(),"expected water target");
+                first=site.pos();locked=r;
+                for(var side:net.minecraft.core.Direction.values())
+                    require(mc.level.getBlockState(first.relative(side)).getShape(mc.level,first.relative(side)).isEmpty(),
+                            "target has support "+first+" "+side);
+                require(r.pocket().size()==50,"two-layer survey incomplete");
+                server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(first.getX()+.5,first.getY()+2,first.getZ()+.5));
+                phase=40;changed=tick;return;
+            }
             require(r.steps().size()>=4,"route has fewer than four sites: "+r.steps().size());
             require(r.unplanned()==0,"renewal-off large route incomplete: "+r.unplanned());
             locked=r; surveyCount=AreaPlanner.surveyCount(); oldCount=r.steps().size(); first=r.steps().getFirst().spot().pos();
             expectedStates=r.steps().getFirst().expectedWater();waitTicks=Math.max(80,r.steps().getFirst().settleTicks()+60);
             server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(origin.getX()+.5,origin.getY()+21,origin.getZ()+.5));
             phase=2;changed=tick;goodFrames=0;
+        } else if(phase==40) {
+            aim(mc,Vec3.atCenterOf(first));
+            if(tick>changed+12 && AreaPlanner.aimingAtNext(mc,first)){
+                SpongePlanner.SETTINGS.midairClick=false;
+                require(WaterClick.target(mc,mc.hitResult)==mc.hitResult,"disabled click was redirected");
+                SpongePlanner.SETTINGS.midairClick=true;
+                click(mc.options.keyUse);phase=41;
+            }
+        } else if(phase==41) {
+            if(tick%3==0) server.execute(()->placed=server.getPlayerList().getPlayer(id).level().getBlockState(first).is(Blocks.WET_SPONGE));
+            if(placed && r!=null && r!=locked){
+                require(r.steps().equals(locked.steps().subList(1,locked.steps().size())),"route did not advance");
+                System.out.println("SPONGE WATER CLICK PASS");mc.stop();
+            }
         } else if(phase==2) {
             aim(mc,Vec3.atCenterOf(origin));
             require(r==locked && AreaPlanner.surveyCount()==surveyCount,"viewpoint replaced route");

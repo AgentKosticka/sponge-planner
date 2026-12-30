@@ -15,6 +15,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 abstract class GizmoProbe {
     @Inject(method = "cuboid(Lnet/minecraft/world/phys/AABB;Lnet/minecraft/gizmos/GizmoStyle;)Lnet/minecraft/gizmos/GizmoProperties;", at = @At("RETURN"))
     private static void submitted(AABB box, GizmoStyle style, CallbackInfoReturnable<GizmoProperties> info) {
+        com.agentkosticka.spongeplanner.DividerGameProbe.mark(box,style.stroke());
         GameProbe.mark(style.stroke()); RouteGameProbe.mark(box,style.stroke());
     }
 }

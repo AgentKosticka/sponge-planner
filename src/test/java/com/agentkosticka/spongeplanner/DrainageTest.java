@@ -87,4 +87,101 @@ class DrainageTest {
         var r=DrainRoute.plan(map,List.of(at(p.east())),Map.of(),null,f.data);
         assertEquals(1,r.steps().size());assertEquals(1,r.steps().getFirst().sources());assertEquals(0,r.unplanned());
     }
+
+    @Test void unsupportedPoolPlansBothRenewalModes() {
+        var wet=new LinkedHashMap<BlockPos,Drainage.Cell>();
+        for(int x=0;x<20;x++)for(int z=0;z<20;z++)wet.put(new BlockPos(x,0,z),SOURCE);
+        var spots=wet.keySet().stream().map(p->new DrainRoute.Spot(p,p,false)).toList();
+        for(boolean renewal:List.of(true,false)) {
+            var f=room(wet,Set.of(),renewal);
+            var route=DrainRoute.plan(f.map,spots,Map.of(),null,f.data);
+            assertTrue(route.steps().size()>1);
+            assertTrue(route.steps().stream().allMatch(s->s.spot().midair()));
+            assertEquals(0,route.unplanned());
+            assertFalse(route.partitionRequired());
+            assertNull(route.suggestion());
+            var state=WaterSettlement.initial(f.data,f.map.water(),Set.of());
+            while(!route.steps().isEmpty()){
+                var step=route.steps().getFirst();
+                state=WaterSettlement.afterSponge(state,step.spot().pos(),step.drain().absorbed(),renewal).state();
+                route=DrainRoute.advance(route,Map.of());
+                assertEquals(state.pocketWater(),route.pocket());
+                assertEquals(state.water(),route.waterCodes());
+            }
+            assertTrue(state.pocketWater().isEmpty());
+            if(renewal) {
+                var interior=spots.stream().filter(s->s.pos().getX()>=7 && s.pos().getX()<13
+                        && s.pos().getZ()>=7 && s.pos().getZ()<13).toList();
+                var stalled=DrainRoute.plan(f.map,interior,Map.of(),null,f.data);
+                assertTrue(stalled.partitionRequired());
+                assertTrue(stalled.steps().isEmpty());
+                assertEquals(wet.size(),stalled.unplanned());
+                assertNotNull(stalled.suggestion());
+            }
+        }
+    }
+
+    @Test void maximumSurveyPublishesPlayablePrefixBeforeCompleting() {
+        var wet=new LinkedHashMap<BlockPos,Drainage.Cell>();
+        for(int x=0;x<32;x++)for(int z=0;z<32;z++)for(int y=0;y<8;y++)
+            wet.put(new BlockPos(x,y,z),SOURCE);
+        var f=room(wet,Set.of(),false);
+        var spots=wet.keySet().stream().map(p->new DrainRoute.Spot(p,p,false)).toList();
+        var seen=new ArrayList<DrainRoute.Result>();
+        assertThrows(java.util.concurrent.CancellationException.class,()->
+            DrainRoute.plan(f.map,spots,Map.of(),null,f.data,new net.minecraft.world.phys.Vec3(16,10,16),true,r->{
+                seen.add(r);
+                throw new java.util.concurrent.CancellationException();
+            }));
+        var preview=seen.getFirst();
+        assertTrue(preview.partial());
+        assertEquals(8192,preview.pocket().size());
+        assertEquals(3,preview.steps().size());
+        assertEquals(2,DrainRoute.advance(preview,Map.of()).steps().size());
+    }
+
+    @Test void deepSourcePool() {
+        checkGrid(12,10);
+        checkGrid(16,12);
+    }
+    private void checkGrid(int width,int depth){
+        var wet=new LinkedHashMap<BlockPos,Drainage.Cell>();
+        for(int x=0;x<width;x++)for(int z=0;z<width;z++)for(int y=0;y<depth;y++)
+            wet.put(new BlockPos(x,y,z),SOURCE);
+        var f=room(wet,Set.of(),true);
+        var spots=wet.keySet().stream().map(p->new DrainRoute.Spot(p,p,false)).toList();
+        var r=DrainRoute.plan(f.map,spots,Map.of(),null,f.data,new net.minecraft.world.phys.Vec3(6,12,6),true);
+        assertTrue(r.steps().isEmpty());
+        assertTrue(r.partitionRequired());
+        assertNotNull(r.suggestion());
+        assertEquals(wet.size(),r.unplanned());
+        System.out.printf("GRID %d wall=%d sponges=%d%n",width,r.suggestion().blocks().size(),r.suggestion().route().size());
+        assertTrue(r.suggestion().automatic());
+        assertEquals(2,HudFeedback.areaRows(r,false,false).size());
+        assertTrue(RouteDisplay.marked(r,true).isEmpty());
+        assertTrue(r.faces().isEmpty());
+    }
+
+    @Test void narrowShaftStaysDryBetweenSponges() {
+        var wet=new LinkedHashMap<BlockPos,Drainage.Cell>();
+        for(int x=0;x<3;x++)for(int z=0;z<3;z++)for(int y=0;y<14;y++)
+            wet.put(new BlockPos(x,y,z),SOURCE);
+        var f=room(wet,Set.of(),true);
+        var spots=wet.keySet().stream().map(p->new DrainRoute.Spot(p,p,false)).toList();
+        var r=DrainRoute.plan(f.map,spots,Map.of(),null,f.data);
+        var state=WaterSettlement.initial(f.data,f.map.water(),Set.of());
+        assertEquals(2,DrainRoute.plan(f.map,spots.reversed(),Map.of(),null,f.data).steps().size());
+        for(var step:r.steps()){
+            var pos=step.spot().pos();
+            var drain=new SpongeSearch(pos,state::cell);
+            while(drain.result()==null)drain.advance(128);
+            assertEquals(step.drain().absorbed(),drain.result().absorbed());
+            var settled=WaterSettlement.afterSponge(state,pos,drain.result().absorbed(),true);
+            assertFalse(settled.limited());
+            assertTrue(state.pocketWater().size()-settled.state().pocketWater().size()>1);
+            state=settled.state();
+        }
+        assertTrue(state.pocketWater().isEmpty());
+        assertEquals(2,r.steps().size());
+    }
 }

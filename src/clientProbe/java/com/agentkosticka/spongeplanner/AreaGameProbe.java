@@ -105,7 +105,8 @@ final class AreaGameProbe {
             server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(origin.getX()-1.6,origin.getY()+3,origin.getZ()+.5));
         }
         if (phase==0 && tick>46 && mc.player.getMainHandItem().is(Items.SPONGE)) {
-            if (!GameProbe.areaHintVisible || !AreaPlanner.showSelectHint()) return;
+            if (!AreaPlanner.showSelectHint()) return;
+            if(!GameProbe.areaHintVisible)return;
             require(SpongePlanner.current()==null && !mc.player.isWithinBlockInteractionRange(origin,0),
                     "hint fixture was already in ordinary placement range");
             var mapping=SpongePlanner.areaKey;
