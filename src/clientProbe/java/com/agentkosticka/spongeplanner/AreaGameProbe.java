@@ -85,6 +85,17 @@ final class AreaGameProbe {
                 r==null?"-":r.pocket().size(),r==null?"-":r.open(),r==null?"-":r.suggestion(),r==null?"-":r.steps().size());
         if (phase==4 && tick>changed+5 && mc.player.getMainHandItem().is(Items.PRISMARINE) && tick%8==0)
             click(mc.options.keyHotbarSlots[0]);
+        // A newly joined creative client can send an old on-ground ability state after the
+        // server has teleported it. Keep this test player (not the mod) in flight, then
+        // verify the actual camera perch before observing the long-range hint.
+        if (mc.player.getAbilities().mayfly && !mc.player.getAbilities().flying) {
+            mc.player.getAbilities().flying=true; mc.player.onUpdateAbilities();
+        }
+        if (phase==0 && Math.abs(mc.player.getY()-(origin.getY()+7))>.2) {
+            if (tick%12==0) server.execute(()->server.getPlayerList().getPlayer(id)
+                    .teleportTo(origin.getX()-1.6,origin.getY()+7,origin.getZ()+.5));
+            return;
+        }
         if (phase<=3) aim(mc,Vec3.atCenterOf(origin));
         if (phase==1 && AreaPlanner.selected() && !atOverlook) {
             atOverlook=true;
