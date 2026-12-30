@@ -1,7 +1,6 @@
 """Resolve a stable release tag to its immutable source and version pins."""
 import argparse
 import csv
-import hashlib
 import io
 import os
 from pathlib import Path
