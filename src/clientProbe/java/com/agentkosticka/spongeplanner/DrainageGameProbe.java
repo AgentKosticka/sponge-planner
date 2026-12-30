@@ -110,7 +110,7 @@ public final class DrainageGameProbe {
                 var slab=base.above(60);l.setBlock(slab.below(),Blocks.STONE.defaultBlockState(),2);
                 l.setBlock(slab,Blocks.OAK_SLAB.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED,true),2);
                 var snap=survey(l,Set.of(slab),true);
-                var plan=DrainRoute.plan(snap.map,List.of(new DrainRoute.Spot(slab.east(),slab.east().below(),true)),Map.of(),null,snap.data);
+                var plan=DrainRoute.plan(snap.map,List.of(new DrainRoute.Spot(slab.east(),slab,true)),Map.of(),null,snap.data);
                 require(plan.drainage().sources()==1&&plan.steps().size()==1,"waterlogged source lost its source identity");
                 l.setBlockAndUpdate(slab.east(),Blocks.SPONGE.defaultBlockState());
                 require(l.getBlockState(slab).is(Blocks.OAK_SLAB)&&!wet(l,slab),"actual sponge failed to dry retained slab");

@@ -110,8 +110,8 @@ final class DrainRoute {
                 break;
             }
             Evaluated best=null;boolean testedRefill=false,testedRenewal=false,someSourceReach=false;
-            int local=0;
-            for(int start=0; start<placements.size() && best==null && local<MAX_EVAL_PER_STEP && evals<MAX_EVAL_ROUTE && work<MAX_VIRTUAL_WORK; start+=MAX_SPOTS){
+            int local=0;int localLimit=data.renewal()&&beforeWet>256?48:MAX_EVAL_PER_STEP;
+            for(int start=0; start<placements.size() && best==null && local<localLimit && evals<MAX_EVAL_ROUTE && work<MAX_VIRTUAL_WORK; start+=MAX_SPOTS){
                 var immediate=new ArrayList<Immediate>();
                 for(var spot:placements.subList(start,Math.min(start+MAX_SPOTS,placements.size()))){
                     interrupted();
@@ -141,7 +141,7 @@ final class DrainRoute {
                 int batch=0;
                 for(var candidate:ordered){
                     interrupted();
-                    if(local>=MAX_EVAL_PER_STEP||evals>=MAX_EVAL_ROUTE||work>=MAX_VIRTUAL_WORK)break;
+                    if(local>=localLimit||evals>=MAX_EVAL_ROUTE||work>=MAX_VIRTUAL_WORK)break;
                     if(best!=null&&batch>=(beforeWet>512?8:beforeWet>192?12:24))break;
                     var result=WaterSettlement.afterSponge(state,candidate.spot().pos(),candidate.drain().absorbed(),data.renewal());
                     local++;evals++;batch++;work+=Math.max(1,result.work());
@@ -185,11 +185,19 @@ final class DrainRoute {
                 }
                 partition=someSourceReach&&(testedRefill||testedRenewal);
                 refill|=testedRefill;renewalRisk|=testedRenewal;
-                limited|=local>=MAX_EVAL_PER_STEP||evals>=MAX_EVAL_ROUTE||work>=MAX_VIRTUAL_WORK;
+                limited|=local>=localLimit||evals>=MAX_EVAL_ROUTE||work>=MAX_VIRTUAL_WORK;
                 break;
             }
             var step=best.step();steps.add(step);used.add(step.spot().pos());
             state=best.state();partial|=best.partial();refill|=step.refill();renewalRisk|=step.renewalRisk();natural+=step.settling().size();
+            // The accepted sequence remains exact, but a large renewing pool
+            // that loses sources slowly is better divided before spending a
+            // long route of sponges. This is a recommendation, not impossibility.
+            if(data.renewal()&&initialSources>=256&&refill&&steps.size()>=6
+                    &&sources(state)>initialSources*.65
+                    &&initialSources-sources(state)<steps.size()*28) {
+                partition=true;break;
+            }
         }
         if(!state.pocketWater().isEmpty()&&(steps.size()>=MAX_STEPS||evals>=MAX_EVAL_ROUTE||work>=MAX_VIRTUAL_WORK)){limited=true;partition|=data.renewal()&&refill;}
         var suggestion=split==null&&pockets==1&&initialSources>1&&(partition||open||steps.size()>1||!state.pocketWater().isEmpty())?suggest(map):null;
