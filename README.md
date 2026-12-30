@@ -33,4 +33,4 @@ Unloaded chunks and server-specific water rules can make estimates incomplete. S
 
 Use JDK 25 and `./gradlew build` (`gradlew.bat build` on Windows). The production JAR is in `build/libs/`. See [TESTING.md](TESTING.md) for client checks.
 
-AI tools contributed substantially to the implementation and project text. The maintainer has made subsequent code changes. All rights reserved.
+AI tools assisted with implementing and reviewing code, and refining project text. All rights reserved.
