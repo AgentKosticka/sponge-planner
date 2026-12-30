@@ -9,6 +9,10 @@
 
 Sponge Planner is a client-side Fabric mod that helps you find where to place sponges when draining pools, rooms and ocean monuments.
 
+[![Numbered sponge drainage route](https://cdn.modrinth.com/data/6l0MQeif/images/0550c0765d9ba8ef80ecad879d77ff79a0021dbe.webp)](https://modrinth.com/mod/sponge-planner)
+
+*Yellow marks the next sponge; numbered boxes mark later placements. This example uses a world with source regeneration disabled.*
+
 ## Controls
 
 - **Hold a dry sponge and aim:** yellow marks the suggested placement, blue shows the estimated absorption area and orange marks exposed refill edges.

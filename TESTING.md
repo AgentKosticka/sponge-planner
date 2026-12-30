@@ -41,3 +41,11 @@ Run the integrated settlement probe with `-Dsponge.settlementProbe=true -Dsponge
 ## Automatic divider layout
 
 Use the disposable client probe with `-Dsponge.gridProbe=true` and `-Dsponge.gridWidth=12` , `16` or `27`. The 16-wide test reselects the divided pool. The 27-wide test covers part of the pool with stone and checks all 8,748 water blocks. It selects the pool from above, checks rendered orange markers and the half-built guide, then builds the remaining walls. The test server places the planned sponges in sequence, allowing at least 75 game ticks per placement and comparing the water level at every surveyed cell. The probe logs intermediate fluid differences, checks the remaining route order each tick, and checks the yellow tracer and final server and client water counts. The faster tick rate applies to this test world.
+
+## Publish a release
+
+Set the `MODRINTH_TOKEN` Actions secret in this repository. It needs project and version read access and permission to create versions for Sponge Planner. Never commit the token.
+
+Set `mod_version` and `minecraft_version` in `gradle.properties`, including dependency pins in `versions.csv`. Wait for the Linux and Windows Build checks, then publish a stable GitHub release with a tag such as `v0.2.7+26.4.1` on the tested master commit. No JAR attachment is needed.
+
+The publishing workflow rebuilds that exact tag, runs tests and launches the production JAR with the separate client probe. Only the verified artifact reaches the publishing job. The job checks Modrinth for the same version, uploads it if new, verifies the downloaded bytes, then adds a Modrinth download link to the GitHub release. The workflow never changes the project's listing status. If it fails, inspect the run and existing Modrinth version before retrying the published tag with the manual workflow.
