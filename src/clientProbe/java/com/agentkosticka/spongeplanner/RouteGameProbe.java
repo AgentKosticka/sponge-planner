@@ -28,6 +28,8 @@ public final class RouteGameProbe {
     private volatile boolean placed;
     private DrainRoute.Result locked;
     private BlockPos first;
+    private DrainRoute.Divider partitionWall;
+    private Set<BlockPos> partitionNear;
     private Map<BlockPos,Integer> expectedStates=Map.of();
     private volatile boolean equilibriumMatched;
     private long waitTicks;
@@ -105,8 +107,9 @@ public final class RouteGameProbe {
                 require(r.suggestion()!=null,"large source pool did not suggest a useful divider");
                 require(r.steps().stream().allMatch(st->st.sources()>1||st.totalDry()>1),"route included zero-lasting-progress sponge");
                 screenshot(mc,"partition-required");
-                System.out.printf("SPONGE PROBE PASS: native renewal-on %d source pool, %d durable steps, %d still wet, divider %d blocks%n",r.pocket().size(),r.steps().size(),r.unplanned(),r.suggestion().blocks().size());
-                mc.stop();phase=14;return;
+                System.out.printf("ROUTE PARTITION: native renewal-on %d source pool, %d durable steps, %d still wet, divider %d blocks%n",r.pocket().size(),r.steps().size(),r.unplanned(),r.suggestion().blocks().size());
+                partitionWall=r.suggestion();surveyCount=AreaPlanner.surveyCount();locked=r;
+                mc.options.keyShift.setDown(true);phase=20;changed=tick;return;
             }
             require(r.steps().size()>=4,"route has fewer than four sites: "+r.steps().size());
             require(r.unplanned()==0,"renewal-off large route incomplete: "+r.unplanned());
@@ -189,6 +192,30 @@ public final class RouteGameProbe {
                         .min(Comparator.comparingDouble(origin::distSqr)).orElseThrow();
                 server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(first.getX()+.5,first.getY()+2,first.getZ()+.5));
                 phase=12;changed=tick;
+            }
+        } else if(phase==20&&mc.player.isShiftKeyDown()&&tick>changed+2){
+            click(SpongePlanner.areaKey);phase=21;changed=tick;
+        } else if(phase==21&&tick>changed+1){
+            mc.options.keyShift.setDown(false);
+            require(AreaPlanner.hasDivider(),"divider shortcut failed");
+            if(r==null||r.modeled()==null||AreaPlanner.refreshing())return;
+            require(AreaPlanner.surveyCount()==surveyCount,"virtual divider started another survey");
+            require(r.pocket().size()<locked.pocket().size()&&r.pocket().size()>64,"divider did not partition the large water body");
+            require(partitionWall.blocks().stream().allMatch(pos->mc.level.getFluidState(pos).is(FluidTags.WATER)),"preview changed the real water");
+            partitionNear=Set.copyOf(r.pocket());locked=r;screenshot(mc,"partition-virtual");
+            // Test fixture only: construct the displayed large divider using actual
+            // server block writes, then ensure the pinned client selects its side.
+            server.execute(()->{var sp=server.getPlayerList().getPlayer(id);for(var pos:partitionWall.blocks())sp.level().setBlockAndUpdate(pos,Blocks.DARK_PRISMARINE.defaultBlockState());});
+            phase=22;changed=tick;
+        } else if(phase==22){
+            require(r!=null,"real divider blanked the existing route");
+            require(AreaPlanner.surveyCount()<=surveyCount+1,"real divider caused repeated surveys");
+            if(AreaPlanner.surveyCount()==surveyCount+1&&!AreaPlanner.refreshing()&&r.modeled()==null&&r!=locked){
+                require(r.pocket().equals(partitionNear),"actual solid partition differs from the simulated side: "+r.pocket().size()+"/"+partitionNear.size());
+                require(partitionWall.blocks().stream().allMatch(pos->mc.level.getBlockState(pos).is(Blocks.DARK_PRISMARINE)),"actual divider not complete");
+                screenshot(mc,"partition-real");
+                System.out.printf("SPONGE PROBE PASS: renewable large reservoir, virtual %d-block divider, actual built divider retains %d-cell selected side, one resurvey%n",partitionWall.blocks().size(),r.pocket().size());
+                mc.stop();phase=23;
             }
         } else if(phase==12) {
             aim(mc,Vec3.atCenterOf(first.below()).add(0,.499,0));

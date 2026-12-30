@@ -68,6 +68,8 @@ final class AreaPlanner {
     private final Map<BlockPos,Delta> deltas=new LinkedHashMap<>();
     private final Map<BlockPos,Integer> expectedWater=new LinkedHashMap<>();
     private final Set<BlockPos> verifyWater=new LinkedHashSet<>();
+    private final Map<BlockPos,Mismatch> verifyMismatch=new HashMap<>();
+    private record Mismatch(int code,int first,int checks) {}
     private record Delta(WaterObservation before,WaterObservation after) {}
     private boolean renewal;
     private boolean needsSurvey=true, visible, unavailable;
@@ -96,7 +98,7 @@ final class AreaPlanner {
     static boolean remembered() { return selected!=null && (selected.changes.hasUnverified()
             || selected.last!=null && selected.last.remembered()); }
     static boolean refreshing() { return selected!=null && selected.display!=null && (selected.needsSurvey||selected.capture!=null||selected.pending!=null); }
-    static boolean settling() { return selected!=null && selected.projected && clock<selected.settleUntil; }
+    static boolean settling() { return selected!=null && selected.projected && (clock<selected.settleUntil||!selected.verifyMismatch.isEmpty()); }
     static boolean projected() { return selected!=null && selected.projected; }
     static Drainage.Data surveyedData(){return selected==null||selected.last==null?null:selected.last.drainage();}
     static int surveyCount() { return selected==null?0:selected.surveys; }
@@ -354,7 +356,7 @@ final class AreaPlanner {
 
     private final Set<BlockPos> confirmedSponges=new HashSet<>();
     private void clearExpected() {
-        expectedWater.clear();verifyWater.clear();confirmedSponges.clear();
+        expectedWater.clear();verifyWater.clear();verifyMismatch.clear();confirmedSponges.clear();
         settleUntil=0;verifyAt=0;dryAwait=null;serverConfirmed=null;dryConfirmUntil=0;
     }
 
@@ -371,9 +373,10 @@ final class AreaPlanner {
         serverConfirmed=null;dryAwait=null;
         confirmedSponges.add(pos);
         expectedWater.putAll(step.expectedWater());verifyWater.addAll(step.expectedWater().keySet());
+        for(var p:step.expectedWater().keySet())verifyMismatch.remove(p);
         // The engine simulates vanilla ticks, including refills. The extra margin
         // is for queued server packets; expected fluid edits extend the quiet time.
-        settleUntil=clock+(int)Math.min(3600,Math.max(40,step.settleTicks()+35));verifyAt=settleUntil;
+        settleUntil=clock+(int)Math.min(3600,Math.max(80,step.settleTicks()*2+45));verifyAt=settleUntil;
         display=DrainRoute.advance(display,last==null?Map.of():last.heights());
         memory.addAll(display.pocket());for(var p:display.pocket())surveyChunks.add(new ChunkKey(p));
         projected=true;
@@ -393,7 +396,7 @@ final class AreaPlanner {
                 // All transient fluid states within the simulated affected cells
                 // are allowed while settling, including regeneration. Verify the
                 // exact final level/source identity once the stream is quiet.
-                verifyWater.add(p);settleUntil=Math.max(settleUntil,clock+25);verifyAt=settleUntil;
+                verifyWater.add(p);verifyMismatch.remove(p);settleUntil=Math.max(settleUntil,clock+25);verifyAt=settleUntil;
                 return true;
             }
             return after.drainage().code()==expected;
@@ -412,15 +415,26 @@ final class AreaPlanner {
         for(var p:candidates) {
             if(work++>=96||System.nanoTime()>until)break;
             if(!VisibleWater.chunkLoaded(level,p)||!VisibleWater.canSee(level,mc.player,eye,p)){
-                verifyWater.remove(p);verifyWater.add(p);continue;
+                verifyWater.remove(p);verifyWater.add(p);verifyMismatch.remove(p);continue;
             }
             var fluid=level.getFluidState(p);
             int actual=fluid.is(net.minecraft.tags.FluidTags.WATER)?fluid.isSource()?8:fluid.isFalling()?9:fluid.getAmount():0;
             if(actual!=expectedWater.getOrDefault(p,0)){
-                if(Boolean.getBoolean("sponge.traceRoute"))System.out.println("SPONGE DIVERGED "+clock+" "+p+" actual="+actual+" predicted="+expectedWater.get(p));
-                requestSurvey(true);return;
+                // Client ticks can outrun the server's fluid ticks (especially
+                // tall receding streams). Do not confuse a final thin trickle
+                // with persistent model divergence; require repeated stable
+                // mismatches after the simulation's settling window.
+                var old=verifyMismatch.get(p);
+                var mismatch=old!=null&&old.code()==actual?new Mismatch(actual,old.first(),old.checks()+1):new Mismatch(actual,clock,1);
+                verifyMismatch.put(p,mismatch);
+                int grace=actual==8?60:100;
+                if(mismatch.checks()>=3&&clock-mismatch.first()>=grace){
+                    if(Boolean.getBoolean("sponge.traceRoute"))System.out.println("SPONGE DIVERGED "+clock+" "+p+" actual="+actual+" predicted="+expectedWater.get(p));
+                    requestSurvey(true);return;
+                }
+                verifyWater.remove(p);verifyWater.add(p);continue;
             }
-            verifyWater.remove(p);
+            verifyMismatch.remove(p);verifyWater.remove(p);
         }
         verifyAt=clock+3;
     }
