@@ -9,7 +9,7 @@ import java.util.function.Predicate;
 
 /** Tracks one selected water area as drainage opens dry gaps between its remaining pools. */
 final class WaterSurvey {
-    static final int DEFAULT_MAX_WATER = 2048, MIN_MAX_WATER = 64, MAX_MAX_WATER = 8192;
+    static final int DEFAULT_MAX_WATER = 8192, MIN_MAX_WATER = 64, MAX_MAX_WATER = 8192;
     private static final Direction[] SIDES = Direction.values();
 
     record MapView(BlockPos seed, Set<BlockPos> water, Map<BlockPos, SpongeSearch.Cell> cells,
@@ -54,8 +54,7 @@ final class WaterSurvey {
                 else if(c==SpongeSearch.Cell.DRY && passage.computeIfAbsent(p,dryPassage::test)) {
                     bridges.add(p); queue.add(p); started=true;
                 } else if (c==SpongeSearch.Cell.UNKNOWN && trackHistory) {
-                    // Occlusion says nothing about whether an old cell is wet or dry. Use
-                    // its prior membership only to revisit independently visible old cells.
+                    // History keeps hidden sections connected without guessing their water level.
                     blind.add(p); unseenHistory.add(p); queue.add(p); started=true;
                 } else if(c==SpongeSearch.Cell.UNKNOWN) blind.add(p);
                 else if(c==SpongeSearch.Cell.DRY && trackHistory) sealed.add(p);
@@ -70,8 +69,7 @@ final class WaterSurvey {
                 continue;
             }
             BlockPos p=from.relative(SIDES[face++]);
-            // Crossing an empty gap is bookkeeping, not a way to discover a different pool.
-            // From a dry cell only follow cells proven to belong to this selection before.
+            // Dry gaps connect previously surveyed cells.
             if ((!bridges.contains(from) && !unseenHistory.contains(from)) || history.contains(p)) {
                 var c=cells.computeIfAbsent(p,view);
                 if(c==SpongeSearch.Cell.UNKNOWN) {

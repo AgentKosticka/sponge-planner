@@ -140,7 +140,7 @@ public final class SpongePlanner implements ClientModInitializer {
         }
         if (!session.done) {
             session.advance();
-            // Do not replace last cycle's winner with the first candidate in a rescan.
+            // Keep the previous result until the rescan finishes.
             if (session.done || display == null) display = session.best;
         }
     }

@@ -10,7 +10,7 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.CollisionContext;
 import java.util.List;
 
-/** Values verified by a visibility ray. Never resolve a hidden cell's new state from here. */
+/** Block state at the last successful visibility check. */
 record WaterObservation(BlockState state,SpongeSearch.Cell cell,float height,boolean passage,
                         boolean replaceable,boolean fullBlock,int fluidFaces,List<AABB> outline,
                         Drainage.Kind terrain,net.minecraft.world.phys.shapes.VoxelShape collision) {

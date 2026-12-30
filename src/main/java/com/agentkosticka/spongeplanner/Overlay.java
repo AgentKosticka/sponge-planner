@@ -38,27 +38,14 @@ public final class Overlay {
     }
 
     static void hud(GuiGraphicsExtractor gui) {
-        if (AreaPlanner.selected()) { AreaOverlay.hud(gui); return; }
-        var p = SpongePlanner.current();
-        var settings = SpongePlanner.SETTINGS;
-        var mc = Minecraft.getInstance();
-        if (!settings.showLabel || !SpongePlanner.active(mc)) return;
-        int x=gui.guiWidth()/2,y=gui.guiHeight()/2+13;
-        int alpha=Math.max(180,settings.opacity*255/100);
-        var key=SpongePlanner.areaKey.getTranslatedKeyMessage();
-        var rows=HudFeedback.spotRows(p,SpongePlanner.suggestingNearby(),key,AreaPlanner.keyReady());
-        int lineHeight=mc.font.lineHeight+2,wrap=Math.max(1,gui.guiWidth()-8);
-        int lines=0;
-        for(var row:rows) lines+=mc.font.width(row.text())<=wrap?1:mc.font.split(row.text(),wrap).size();
-        y=Math.max(0,Math.min(y,gui.guiHeight()-lines*lineHeight));
-        for(var row:rows) {
-            if(mc.font.width(row.text())<=gui.guiWidth()-8) {
-                if(y+mc.font.lineHeight>gui.guiHeight()) break;
-                gui.centeredText(mc.font,row.text(),x,y,color(row.color(),alpha)); y+=mc.font.lineHeight+2;
-            } else for(var line:mc.font.split(row.text(),Math.max(1,gui.guiWidth()-8))) {
-                if(y+mc.font.lineHeight>gui.guiHeight()) break;
-                gui.centeredText(mc.font,line,x,y,color(row.color(),alpha)); y+=mc.font.lineHeight+2;
-            }
+        if (AreaPlanner.selected()) {
+            AreaOverlay.hud(gui);
+            return;
+        }
+        var mc=Minecraft.getInstance();
+        if (AreaPlanner.showSelectHint() && SpongePlanner.active(mc)) {
+            var prompt=SpongePlanner.text("area.prompt",SpongePlanner.areaKey.getTranslatedKeyMessage());
+            gui.centeredText(mc.font,prompt,gui.guiWidth()/2,gui.guiHeight()/2+13,0xffb9cfc5);
         }
     }
 

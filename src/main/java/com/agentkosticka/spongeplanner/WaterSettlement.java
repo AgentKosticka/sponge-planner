@@ -6,7 +6,7 @@ import net.minecraft.world.phys.shapes.Shapes;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 
-/** Read-only vanilla water ticks after a sponge placement. Only the captured survey is visible. */
+/** Simulates water updates within the surveyed area. */
 final class WaterSettlement {
     private static final int SOURCE=8,FALL=9,NO_DROP=100;
     private static final int MAX_TICKS=65536,MAX_WORK=3000000;
@@ -180,12 +180,12 @@ final class WaterSettlement {
         boolean previouslySettled=old.settled&&old.settledRenewal==renewal;
         if(origin==null&&previouslySettled)return new Result(old,Set.of(),old.partial,false,0,0);
         if(origin!=null){remove(origin,true);for(BlockPos p:absorbed)if(!p.equals(origin))remove(p,false);}
-        // Initial naturally unsettled flowing water must also receive its ticks.
-        // Sources only receive an initial tick for a settle-only baseline, or as
-        // a result of a real removal/changed neighbouring cell.
+        // Flowing water can already have ticks pending when the sponge lands.
         if(!previouslySettled){
-            var starting=new ArrayList<>(water.keySet());starting.sort(POSITION);
-            for(BlockPos p:starting)if(!fixed(p)&&(allExisting||code(p)!=SOURCE)){
+            var starting=new ArrayList<BlockPos>();
+            for(var p:water.keySet())if(!fixed(p)&&(allExisting||code(p)!=SOURCE))starting.add(p);
+            starting.sort(POSITION);
+            for(BlockPos p:starting){
                 update(p);
                 if(allExisting)for(Direction side:NEIGHBOURS){BlockPos n=p.relative(side);if(fixed(n))update(n);}
             }
@@ -196,7 +196,8 @@ final class WaterSettlement {
             queued.remove(task.pos);now=task.due;tick(task.pos);ticks++;
             if(++work>MAX_WORK)limited=true;
         }
-        limited|=!queue.isEmpty();partial|=limited;
+        limited|=!queue.isEmpty();
+        partial|=limited;
         var result=new State(old.terrain,water,old.fixedExternal,blocked,washed,partial,!limited,renewal,Set.of());
         return new Result(result,Set.copyOf(touched),partial,limited,now,work);
     }

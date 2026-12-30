@@ -7,7 +7,7 @@ import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.BiPredicate;
 
-/** A journal of changes to the cells actually seen during a survey, not a rescan of the world. */
+/** Tracks changes to surveyed cells. */
 final class SurveyChanges<S> {
     private final Map<BlockPos,S> observed = new HashMap<>();
     private final LinkedHashSet<BlockPos> changed = new LinkedHashSet<>();

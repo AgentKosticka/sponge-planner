@@ -9,7 +9,7 @@ import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
-/** Only an actual server update confirms a displacement-only (dry) sponge. */
+/** Server confirmation for sponges that stay dry. */
 @Mixin(ClientPacketListener.class)
 abstract class ConfirmedSponge {
     @Inject(method="handleBlockUpdate",at=@At("RETURN"))

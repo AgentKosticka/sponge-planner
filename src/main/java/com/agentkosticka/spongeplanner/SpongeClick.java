@@ -26,7 +26,7 @@ final class SpongeClick {
                 }
                 return false;
             } catch (LinkageError | SecurityException ignored) {
-                // Optional mod classes can be absent on a client. Don't promise a clear click.
+                // Missing optional classes make the click target uncertain.
                 return true;
             }
         }

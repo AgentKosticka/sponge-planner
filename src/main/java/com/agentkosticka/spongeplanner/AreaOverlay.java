@@ -1,23 +1,20 @@
 package com.agentkosticka.spongeplanner;
 
 import net.minecraft.client.Minecraft;
-import com.agentkosticka.spongeplanner.HudPanel.Row;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.extract.LevelExtractor;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gizmos.GizmoStyle;
 import net.minecraft.gizmos.Gizmos;
-import net.minecraft.network.chat.Component;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 import java.util.ArrayList;
-import java.util.List;
 
 final class AreaOverlay {
     private static final int GOLD = 0xffda63, SEA = 0x7ad8d2, WATER = 0x74c9f8,
-            AMBER = 0xf19150, CHALK = 0xe9ece3, MINT = 0xb9cfc5;
+            AMBER = 0xf19150, CHALK = 0xe9ece3;
     private static int color(int rgb, int a) { return a << 24 | rgb; }
 
     static void extract(LevelExtractor extractor, Frustum frustum) {
@@ -77,7 +74,7 @@ final class AreaOverlay {
                     var normal=Vec3.atCenterOf(spot.pos()).subtract(Vec3.atCenterOf(spot.support()));
                     var center=spot.hit().add(normal.scale(.025));
                     var horizontal=Math.abs(normal.x)>.5 ? new Vec3(0,0,.135) : new Vec3(.135,0,0);
-                    var vertical=normal.cross(horizontal);
+                    var vertical=spot.midair()?new Vec3(0,.135,0):normal.cross(horizontal);
                     Gizmos.line(center.subtract(horizontal),center.add(horizontal),color(CHALK,a),2f);
                     Gizmos.line(center.subtract(vertical),center.add(vertical),color(CHALK,a),2f);
                 }
@@ -126,24 +123,9 @@ final class AreaOverlay {
         var guide=AreaPlanner.construction();
         if (!s.showLabel || s.opacity==0 || guide==null && !SpongePlanner.active(mc)) return;
         var r = AreaPlanner.result();
-        List<Row> rows;
-        Component key = SpongePlanner.areaKey.getTranslatedKeyMessage();
-        if (guide!=null) {
-            rows=new ArrayList<>();
-            rows.add(row(AMBER,"area.building"));
-            var forecast=AreaPlanner.constructionForecast();
-            if(forecast!=null) rows.add(row(CHALK,"area.sponges_after_wall",forecast.steps().size()));
-            if(!guide.unfinished().isEmpty()) rows.add(row(CHALK,"area.wall_left",guide.unfinished().size()));
-            if(guide.unseen()>0) rows.add(row(MINT,"area.wall_hidden",guide.unseen()));
-            if(guide.unfinished().isEmpty()&&guide.unseen()==0) rows.add(row(CHALK,"area.wall_done"));
-            rows.add(HudFeedback.clearRow(key,AreaPlanner.keyReady()));
-        } else {
-            rows=new ArrayList<>(HudFeedback.areaRows(r,AreaPlanner.remembered(),AreaPlanner.refreshing(),AreaPlanner.settling(),
-                    AreaPlanner.projected(),AreaPlanner.unavailable(),s.showDivider,key,mc.options.keyShift.getTranslatedKeyMessage(),AreaPlanner.keyReady()));
-            if(AreaPlanner.renewalAssumed()&&r!=null)rows.add(Math.max(0,rows.size()-1),row(MINT,AreaPlanner.renewalEnabled()?"area.renewal_assumed_on":"area.renewal_assumed_off"));
-        }
-        // A small screen-space reticle stays legible through transparent water. Ray-check
-        // the intended surface each frame; never put the reticle over a solid obstruction.
+        var rows=HudFeedback.areaRows(guide==null?r:AreaPlanner.constructionForecast(),
+                AreaPlanner.remembered()||AreaPlanner.refreshing(),AreaPlanner.projected());
+        // Check line of sight to the reticle.
         if (guide!=null || r!=null && r.modeled()!=null) {
             var wall=guide!=null?guide.unfinished():r.modeled().blocks();
             var slot=visibleWallMark(mc,wall);
@@ -153,12 +135,14 @@ final class AreaOverlay {
             if (VisibleWater.loaded(mc.level,eye,spot.hit())) {
                 var hit=mc.level.clip(new net.minecraft.world.level.ClipContext(eye,spot.hit(),
                         net.minecraft.world.level.ClipContext.Block.OUTLINE,net.minecraft.world.level.ClipContext.Fluid.NONE,mc.player));
-                if (hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK && hit.getBlockPos().equals(spot.support()))
+                if (spot.midair() && hit.getType()==net.minecraft.world.phys.HitResult.Type.MISS)
+                    reticle(mc,gui,spot.hit(),GOLD);
+                else if (hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK && hit.getBlockPos().equals(spot.support()))
                     reticle(mc,gui,hit.getLocation(),GOLD);
             }
         }
         if(guide==null && r!=null) routeBadges(mc,gui,r);
-        panel(mc,gui,rows);
+        if(!rows.isEmpty()) HudPanel.paint(gui,mc.font,rows,s.hudPosition());
     }
 
     static BlockPos visibleWallMark(Minecraft mc,java.util.Collection<BlockPos> wall) {
@@ -206,7 +190,7 @@ final class AreaOverlay {
         return hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK && !hit.getBlockPos().equals(p)?null:ndc;
     }
 
-    /** Keep order legible through transparent water, not through an opaque wall. */
+    /** Numbered markers visible through water. */
     private static void routeBadges(Minecraft mc,GuiGraphicsExtractor gui,DrainRoute.Result r) {
         var markers=RouteDisplay.marked(r,SpongePlanner.SETTINGS.showRoute);
         var placed=new ArrayList<Badge>(markers.size());
@@ -214,8 +198,7 @@ final class AreaOverlay {
         for(int i=0;i<markers.size();i++) {
             var ndc=visibleRoutePoint(mc,markers.get(i).spot().pos()); if(ndc==null) continue;
             String number=Integer.toString(i+1); int w=mc.font.width(number)+4,h=mc.font.lineHeight+2;
-            // Projected coordinates belong to the render-frame camera. Preserve the
-            // fractional GUI offset so scaled glyphs don't jump by a whole GUI pixel.
+            // Fractional offsets keep scaled text steady as the camera moves.
             float x=(float)((ndc.x+1)*gui.guiWidth()*.5-w*.5),y=(float)((1-ndc.y)*gui.guiHeight()*.5-h-3);
             var b=new Badge(x,y,w,h);
             if(x<0 || y<0 || x+w>gui.guiWidth() || y+h>gui.guiHeight() || placed.stream().anyMatch(b::overlaps)) continue;
@@ -231,9 +214,4 @@ final class AreaOverlay {
         }
     }
 
-    private static Row row(int c,String key,Object... values) { return new Row(SpongePlanner.text(key,values),c); }
-
-    private static void panel(Minecraft mc,GuiGraphicsExtractor gui,List<Row> rows) {
-        HudPanel.paint(gui,mc.font,rows,SpongePlanner.SETTINGS.hudPosition());
-    }
 }

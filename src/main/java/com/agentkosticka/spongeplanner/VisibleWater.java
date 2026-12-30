@@ -69,12 +69,11 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
     }
 
     private WaterObservation record(BlockPos p) {
-        // A later support ray may not overwrite the state used for the first water sample.
+        // Keep the first sample if a support ray hits the same block.
         var existing=seen.get(p); if(existing!=null)return existing;
         var o=WaterObservation.seen(level,p,level.getBlockState(p)); seen.put(p,o); observer.accept(p,o); return o;
     }
 
-    // Called only after a real support-face ray has exposed that block.
     WaterObservation observeSupport(BlockPos p) { return record(p); }
     WaterObservation observation(BlockPos p) { apply(p); return seen.get(p); }
     WaterObservation sampled(BlockPos p) { return seen.get(p); }
@@ -98,9 +97,7 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
     static boolean canSee(ClientLevel level,LocalPlayer player,Vec3 eye,BlockPos p) {
         Vec3 center=Vec3.atCenterOf(p);
         if(clear(level,player,eye,p,center))return true;
-        // A visible floor's top face can be reachable even when a grazing
-        // centre ray enters the next floor block first. Sample only faces
-        // actually exposed to this eye, exactly as the Fluid Preview survey.
+        // At shallow angles the centre ray can miss an exposed top face.
         if(eye.y>p.getY()+1&&clear(level,player,eye,p,center.add(0,.499,0)))return true;
         if(eye.y<p.getY()&&clear(level,player,eye,p,center.add(0,-.499,0)))return true;
         double x=eye.x-center.x,z=eye.z-center.z;
@@ -113,8 +110,7 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
         return hit.getType()==HitResult.Type.MISS||hit.getBlockPos().equals(p);
     }
 
-    // ClientLevel.hasChunk returns true even for the placeholder empty chunk in 26.4.1.
-    // Query the actual cache with a non-loading lookup instead.
+    // ClientLevel.hasChunk includes empty placeholder chunks in 26.4.1.
     static boolean chunkLoaded(ClientLevel level,BlockPos p) {
         return level.getChunkSource().hasChunk(p.getX()>>4,p.getZ()>>4);
     }
@@ -141,7 +137,7 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
         if (state.getBlock() instanceof SimpleWaterloggedBlock
                 && state.hasProperty(BlockStateProperties.WATERLOGGED) && state.getValue(BlockStateProperties.WATERLOGGED))
             return SpongeSearch.Cell.WATERLOGGED;
-        // Never call a block's pickup handler just to find out what it would do.
+        // Pickup handlers can change the world.
         if (state.getBlock() instanceof BucketPickup) return SpongeSearch.Cell.UNKNOWN;
         return SpongeSearch.Cell.DRY;
     }

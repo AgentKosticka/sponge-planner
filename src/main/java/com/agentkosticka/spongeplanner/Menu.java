@@ -13,7 +13,7 @@ public final class Menu implements ModMenuApi {
         return FabricLoader.getInstance().isModLoaded("cloth-config") ? Cloth.factory() : ModMenuApi.super.getModConfigScreenFactory();
     }
 
-    /** A normal Cloth row with a button, not a save-on-click setting workaround. */
+    /** Opens the HUD editor from the overlay settings. */
     static final class HudEditorEntry extends me.shedaniel.clothconfig2.api.AbstractConfigListEntry<Void> {
         private final net.minecraft.client.gui.components.Button button;
         HudEditorEntry() {
@@ -61,6 +61,10 @@ public final class Menu implements ModMenuApi {
                         .setDefaultValue(true).setSaveConsumer(v -> s.showBoundary=v).build());
                 area.addEntry(entries.startBooleanToggle(SpongePlanner.text("area.route"),s.showRoute)
                         .setDefaultValue(true).setSaveConsumer(v -> s.showRoute=v).build());
+                area.addEntry(entries.startBooleanToggle(SpongePlanner.text("area.midair"),s.midairPlanning)
+                        .setTooltip(SpongePlanner.text("area.midair.tip")).setDefaultValue(true).setSaveConsumer(v->s.midairPlanning=v).build());
+                area.addEntry(entries.startBooleanToggle(SpongePlanner.text("area.click"),s.midairClick)
+                        .setTooltip(SpongePlanner.text("area.click.tip")).setDefaultValue(true).setSaveConsumer(v->s.midairClick=v).build());
                 area.addEntry(entries.startBooleanToggle(SpongePlanner.text("area.dividers"),s.showDivider)
                         .setTooltip(SpongePlanner.text("area.dividers.tip")).setDefaultValue(true).setSaveConsumer(v -> s.showDivider=v).build());
                 area.addEntry(entries.startBooleanToggle(SpongePlanner.text("area.renewal"),s.assumeSourceRenewal)

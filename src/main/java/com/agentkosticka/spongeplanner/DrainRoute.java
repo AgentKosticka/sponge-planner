@@ -6,13 +6,16 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.*;
 import java.util.concurrent.CancellationException;
+import java.util.function.Consumer;
 
-/** Works on an immutable survey. This class never calls into a level. */
+/** Plans routes from a survey snapshot. */
 final class DrainRoute {
     static final int MAX_SPOTS = 192, MAX_STEPS = 96;
     static final Direction[] SIDES = Direction.values();
 
     record Spot(BlockPos pos, BlockPos support, Vec3 hit, boolean inReach) {
+        // Open water is its own click target.
+        boolean midair() { return pos.equals(support); }
         Spot(BlockPos pos, BlockPos support, boolean inReach) {
             this(pos,support,Vec3.atCenterOf(support).lerp(Vec3.atCenterOf(pos),.5),inReach);
         }
@@ -25,7 +28,10 @@ final class DrainRoute {
         }
         int totalDry() { return Math.max(0,durable); }
     }
-    record Divider(boolean xAxis, int at, Set<BlockPos> blocks) {}
+    record Divider(boolean xAxis, int at, Set<BlockPos> blocks,List<Step> route) {
+        Divider(boolean xAxis,int at,Set<BlockPos> blocks){this(xAxis,at,blocks,List.of());}
+        boolean automatic(){return !route.isEmpty();}
+    }
     record Line(boolean alongX, int across, int from, int to, double y, boolean open) {}
     record Result(WaterSurvey.MapView survey, Set<BlockPos> pocket, List<Step> steps, int unplanned,
                   Divider suggestion, Divider modeled, boolean partial, boolean open, boolean refill, int pockets, List<Line> lines,
@@ -39,8 +45,8 @@ final class DrainRoute {
             this(survey,pocket,steps,unplanned,suggestion,modeled,partial,open,refill,pockets,lines,faces,drainage,false,Map.of());
         }
     }
-    private record Immediate(Spot spot,SpongeSearch.Plan drain,int removed,List<BlockPos> now,int sources) {}
-    private record Evaluated(Step step,WaterSettlement.State state,boolean partial,long work) {}
+    private record Immediate(Spot spot,SpongeSearch.Plan drain,int removed,List<BlockPos> now,int sources,double priority) {}
+    record Evaluated(Step step,WaterSettlement.State state,boolean partial,double score) {}
     private record Split(Divider wall, Set<BlockPos> pocket) {}
     private record Lane(boolean xAxis, int across, double y, boolean open) {}
 
@@ -48,9 +54,12 @@ final class DrainRoute {
         return plan(map,placements,heights,proposed,null);
     }
     static Result plan(WaterSurvey.MapView map,List<Spot> placements,Map<BlockPos,Float> heights,Divider proposed,Drainage.Data data) {
-        if(data!=null)return planSettled(map,placements,heights,proposed,data);
-        // Immediate absorption fixtures also exercise the geometry planner without
-        // fluid metadata. The live client always uses the settled-water path.
+        if(data!=null)return plan(map,placements,heights,proposed,data,map.seed()==null?Vec3.ZERO:Vec3.atCenterOf(map.seed()),true);
+        return coverage(map,placements,heights,proposed,true);
+    }
+
+    // Geometry fixtures without fluid metadata.
+    private static Result coverage(WaterSurvey.MapView map,List<Spot> placements,Map<BlockPos,Float> heights,Divider proposed,boolean walls) {
         int pockets=components(map.water());
         Split split=proposed==null||pockets!=1?null:split(map,proposed.xAxis,proposed.at);
         Set<BlockPos> pocket=split==null?map.water():split.pocket,wall=split==null?Set.of():split.wall.blocks;
@@ -58,11 +67,17 @@ final class DrainRoute {
         boolean open=!Collections.disjoint(pocket,map.open()),refill=false;
         for(int i=0;i<Math.min(MAX_STEPS,placements.size())&&!remaining.isEmpty();i++){
             Step best=null;
+            var available=new ArrayList<Spot>();
             for(var spot:placements){
                 interrupted();
                 if(used.contains(spot.pos)||wall.contains(spot.pos)||wall.contains(spot.support))continue;
                 if(pocket.contains(spot.support)&&!remaining.contains(spot.support)&&map.cell(spot.support)!=SpongeSearch.Cell.WATERLOGGED)continue;
                 if(!remaining.contains(spot.pos)&&Arrays.stream(SIDES).noneMatch(d->remaining.contains(spot.pos.relative(d))))continue;
+                available.add(spot);
+            }
+            var sample=new LinkedHashSet<Spot>();
+            spread(sample,available,MAX_SPOTS);
+            for(var spot:sample){
                 var search=new SpongeSearch(spot.pos,p->remaining.contains(p)?map.cell(p):
                         wall.contains(p)||used.contains(p)||pocket.contains(p)?SpongeSearch.Cell.DRY:
                         map.cell(p).absorbable()?SpongeSearch.Cell.UNKNOWN:map.cell(p));
@@ -71,24 +86,32 @@ final class DrainRoute {
                 if(removed==0)continue;
                 var step=new Step(spot,drain,removed);
                 if(best==null||better(step,best,i==0,open?-1:remaining.size()))best=step;
+                else if(i>0 && !better(best,step,false,open?-1:remaining.size())){
+                    var prior=steps.getLast().spot.pos;
+                    if(prior.distSqr(spot.pos)<prior.distSqr(best.spot.pos))best=step;
+                }
             }
             if(best==null)break;
             steps.add(best);remaining.remove(best.spot.pos);remaining.removeAll(best.drain.absorbed());used.add(best.spot.pos);
             refill|=best.refill();
         }
         boolean partial=partial(map,pocket);
-        var suggestion=split==null&&pockets==1&&(open||steps.size()>1||!remaining.isEmpty())?suggest(map):null;
+        var suggestion=walls&&split==null&&pockets==1&&(open||steps.size()>1||!remaining.isEmpty())?suggest(map):null;
         return new Result(map,pocket,List.copyOf(steps),remaining.size(),suggestion,split==null?null:split.wall,
                 partial,open,refill,split==null?pockets:1,outline(pocket,map.open(),heights),
                 steps.isEmpty()?List.of():DrainShape.mesh(steps.getFirst().drain(),pocket,heights));
     }
 
-    private static final int MAX_EVAL_PER_STEP=128, MAX_EVAL_ROUTE=2304;
+    private static final int MAX_EVAL_ROUTE=3000;
     private static final long MAX_VIRTUAL_WORK=8_000_000L;
 
-    /** Every accepted sponge is evaluated on the preceding settled equilibrium,
-     * not the set of blocks that vanished during its immediate absorption. */
-    private static Result planSettled(WaterSurvey.MapView map,List<Spot> placements,Map<BlockPos,Float> heights,Divider proposed,Drainage.Data data){
+    /** Compare three-placement branches after each sponge reaches equilibrium. */
+    static Result plan(WaterSurvey.MapView map,List<Spot> placements,Map<BlockPos,Float> heights,Divider proposed,Drainage.Data data,Vec3 eye,boolean walls){
+        return plan(map,placements,heights,proposed,data,eye,walls,null);
+    }
+
+    static Result plan(WaterSurvey.MapView map,List<Spot> placements,Map<BlockPos,Float> heights,Divider proposed,
+                       Drainage.Data data,Vec3 eye,boolean walls,Consumer<Result> preview){
         int pockets=components(map.water());
         var split=proposed==null||pockets!=1?null:split(map,proposed.xAxis,proposed.at);
         Set<BlockPos> pocket=split==null?map.water():split.pocket,wall=split==null?Set.of():split.wall.blocks;
@@ -100,7 +123,9 @@ final class DrainRoute {
             pocket=state.pocketWater();
         }
         var initial=state;var initialWet=Set.copyOf(state.pocketWater());int initialSources=sources(state),natural=0;
-        var steps=new ArrayList<Step>();var used=new HashSet<BlockPos>();int evals=0;long work=0;
+        var steps=new ArrayList<Step>();var budget=new Budget();
+        var cursor=eye;
+        int previewAt=3;
         while(!state.pocketWater().isEmpty()&&steps.size()<MAX_STEPS&&!limited){
             interrupted();
             int beforeSources=sources(state);var beforeSet=state.pocketWater();int beforeWet=beforeSet.size();
@@ -109,104 +134,114 @@ final class DrainRoute {
                 natural+=Math.max(0,beforeWet-state.pocketWater().size());partial|=after.partial();limited|=after.limited();
                 break;
             }
-            Evaluated best=null;boolean testedRefill=false,testedRenewal=false,someSourceReach=false;
-            int local=0;int localLimit=data.renewal()&&beforeWet>256?48:MAX_EVAL_PER_STEP;
-            for(int start=0; start<placements.size() && best==null && local<localLimit && evals<MAX_EVAL_ROUTE && work<MAX_VIRTUAL_WORK; start+=MAX_SPOTS){
-                var immediate=new ArrayList<Immediate>();
-                for(var spot:placements.subList(start,Math.min(start+MAX_SPOTS,placements.size()))){
-                    interrupted();
-                    if(used.contains(spot.pos)||wall.contains(spot.pos)||wall.contains(spot.support)||!state.supportExists(spot.support))continue;
-                    if(!beforeSet.contains(spot.pos)&&!touchesWet(beforeSet,spot.pos))continue;
-                    var current=state;var search=new SpongeSearch(spot.pos,p->current.fixedExternal().contains(p)?SpongeSearch.Cell.UNKNOWN:current.cell(p));
-                    while(search.result()==null)search.advance(128);
-                    var drain=search.result();var now=new ArrayList<BlockPos>(drain.absorbed().size()+1);
-                    if(beforeSet.contains(spot.pos))now.add(spot.pos);
-                    now.addAll(drain.absorbed());
-                    int count=0;for(var p:now)if(state.code(p)==8)count++;
-                    if(count==0)continue;
-                    someSourceReach=true;immediate.add(new Immediate(spot,drain,now.size(),List.copyOf(now),count));
-                }
-                immediate.sort(Comparator.comparingInt(Immediate::sources).reversed()
-                        .thenComparing(Comparator.comparingInt((Immediate v)->v.drain().sheltered()).reversed())
-                        .thenComparing(Comparator.comparingInt(Immediate::removed).reversed())
-                        .thenComparing(v->!v.spot().inReach()));
-                // Evaluate strong immediate candidates and a spread of different
-                // sites; a smaller edge drain may prevent much more refilling.
-                var ordered=new LinkedHashSet<Immediate>();
-                for(int i=0;i<Math.min(beforeWet>512?4:8,immediate.size());i++)ordered.add(immediate.get(i));
-                var spatial=immediate.stream().sorted(Comparator.comparingInt((Immediate v)->v.spot().pos().getX())
-                        .thenComparingInt(v->v.spot().pos().getZ()).thenComparingInt(v->v.spot().pos().getY())).toList();
-                for(int i=0;i<Math.min(8,spatial.size());i++)ordered.add(spatial.get(spatial.size()==1?0:(int)((long)i*(spatial.size()-1)/Math.max(1,Math.min(8,spatial.size())-1))));
-                ordered.addAll(immediate);
-                int batch=0;
-                for(var candidate:ordered){
-                    interrupted();
-                    if(local>=localLimit||evals>=MAX_EVAL_ROUTE||work>=MAX_VIRTUAL_WORK)break;
-                    if(best!=null&&batch>=(beforeWet>512?8:beforeWet>192?12:24))break;
-                    var result=WaterSettlement.afterSponge(state,candidate.spot().pos(),candidate.drain().absorbed(),data.renewal());
-                    local++;evals++;batch++;work+=Math.max(1,result.work());
-                    if(result.limited()){partial=true;continue;}
-                    var next=result.state();int netSource=beforeSources-sources(next),netWet=beforeWet-next.pocketWater().size();
-                    var absorbed=new HashSet<>(candidate.now());var back=new HashSet<BlockPos>();var renewed=new HashSet<BlockPos>();
-                    var settles=new HashSet<BlockPos>();var expected=new LinkedHashMap<BlockPos,Integer>();
-                    var touched=new HashSet<>(result.touched());touched.addAll(absorbed);touched.add(candidate.spot().pos());
-                    for(var pos:touched){
-                        int now=next.code(pos);expected.put(pos,now);
-                        if(absorbed.contains(pos)&&now>0)back.add(pos);
-                        if(now==8&&(state.code(pos)!=8||absorbed.contains(pos)))renewed.add(pos);
-                        if(state.code(pos)>0&&now==0&&!absorbed.contains(pos))settles.add(pos);
-                    }
-                    testedRefill|=!back.isEmpty();testedRenewal|=!renewed.isEmpty();
-                    int originSource=state.code(candidate.spot().pos())==8?1:0;
-                    int originWater=beforeSet.contains(candidate.spot().pos())?1:0;
-                    // Merely changing one water cell into a sponge while the
-                    // rest regenerates isn't a drainage route. Stop and divide.
-                    if(!next.pocketWater().isEmpty()&&netSource<=originSource&&(netSource<0||netWet<=originWater))continue;
-                    // In a renewing reservoir, don't prescribe dozens of sponges
-                    // that remove only a few sources while most of their footprint
-                    // immediately reappears. A partition is the useful next action.
-                    if(data.renewal()&&beforeWet>64&&!next.pocketWater().isEmpty()
-                            && back.size()>=Math.max(8,candidate.removed()/2)
-                            && netSource<Math.max(2,candidate.sources()/4)
-                            && netWet<Math.max(2,candidate.removed()/4))continue;
-                    var drain=candidate.drain();
-                    var actual=new SpongeSearch.Plan(drain.placement(),drain.absorbed(),Set.copyOf(back),drain.uncertainEdges(),drain.partial()||result.partial());
-                    var option=new Step(candidate.spot(),actual,candidate.removed(),netSource,Set.copyOf(settles),!back.isEmpty(),
-                            !renewed.isEmpty(),Set.copyOf(back),Set.copyOf(renewed),Map.copyOf(expected),netWet,result.ticks());
-                    var evaluated=new Evaluated(option,next,result.partial(),result.ticks());
-                    if(best==null||betterSettled(option,best.step(),steps.isEmpty()))best=evaluated;
-                }
-            }
-            if(best==null){
-                if(!someSourceReach) {
-                    var baseline=WaterSettlement.settle(state,data.renewal());
-                    natural+=Math.max(0,beforeWet-baseline.state().pocketWater().size());
-                    state=baseline.state();partial|=baseline.partial();limited|=baseline.limited();
-                }
-                partition=someSourceReach&&(testedRefill||testedRenewal);
-                refill|=testedRefill;renewalRisk|=testedRenewal;
-                limited|=local>=localLimit||evals>=MAX_EVAL_ROUTE||work>=MAX_VIRTUAL_WORK;
+            var choices=frontier(state,placements,cursor,steps.isEmpty(),true);
+            if(choices.isEmpty()) {
+                var baseline=WaterSettlement.settle(state,data.renewal());
+                natural+=Math.max(0,beforeWet-baseline.state().pocketWater().size());
+                state=baseline.state();partial|=baseline.partial();limited|=baseline.limited();
                 break;
             }
-            var step=best.step();steps.add(step);used.add(step.spot().pos());
-            state=best.state();partial|=best.partial();refill|=step.refill();renewalRisk|=step.renewalRisk();natural+=step.settling().size();
-            // The accepted sequence remains exact, but a large renewing pool
-            // that loses sources slowly is better divided before spending a
-            // long route of sponges. This is a recommendation, not impossibility.
-            if(data.renewal()&&initialSources>=256&&refill&&steps.size()>=6
-                    &&sources(state)>initialSources*.65
-                    &&initialSources-sources(state)<steps.size()*28) {
-                partition=true;break;
+            // Compare geographically different starts, then expand the best few.
+            int refillsBefore=budget.refills;
+            var starts=new ArrayList<Evaluated>();
+            for(var candidate:choices) {
+                if(budget.exhausted())break;
+                var e=evaluate(state,candidate,data.renewal(),budget);
+                if(e!=null)starts.add(e);
+                if(e!=null && e.state.pocketWater().isEmpty())break;
+            }
+            starts.sort(Comparator.comparingDouble((Evaluated e)->e.score).reversed());
+            // Include the best dry footprint even when another option removes
+            // more sources but leaves flowing water in their place.
+            var driest=starts.stream().max(Comparator.comparingInt(e->e.step.durable)).orElse(null);
+            if(driest!=null && starts.indexOf(driest)>=3){
+                starts.remove(driest);
+                starts.add(2,driest);
+            }
+            List<Evaluated> winning=List.of();
+            double high=Double.NEGATIVE_INFINITY;
+            for(var start:starts.subList(0,Math.min(beforeWet<=160?10:3,starts.size()))) {
+                var path=new ArrayList<Evaluated>();
+                path.add(start);
+                double score=start.score;
+                var tail=start;
+                while(path.size()<3 && steps.size()+path.size()<MAX_STEPS && !budget.exhausted()
+                        && !tail.state.pocketWater().isEmpty() && sources(tail.state)>0) {
+                    var options=frontier(tail.state,placements,tail.step.spot.hit,false,false);
+                    Evaluated next=null;
+                    for(var candidate:options) {
+                        var e=evaluate(tail.state,candidate,data.renewal(),budget);
+                        if(e!=null && (next==null || e.score>next.score))next=e;
+                        if(budget.exhausted())break;
+                    }
+                    if(next==null || next.score<=0)break;
+                    path.add(next);score+=next.score;tail=next;
+                }
+                if(tail.state.pocketWater().isEmpty())score=1e7-path.size()*10000+start.step.durable+start.score*.01;
+                if(score>high){high=score;winning=path;}
+                if(tail.state.pocketWater().isEmpty() && path.size()==1)break;
+            }
+            if(winning.isEmpty()){
+                if(budget.refills>refillsBefore){partition=true;refill=true;renewalRisk=true;}
+                else limited=true;
+                break;
+            }
+            for(var e:winning) {
+                var step=e.step;
+                steps.add(step);cursor=step.spot.hit;
+                state=e.state;partial|=e.partial;refill|=step.refill();renewalRisk|=step.renewalRisk();
+                natural+=step.settling().size();
+            }
+            if(preview!=null && !(walls && data.renewal() && refill) && steps.size()>=previewAt && !state.pocketWater().isEmpty()) {
+                // Published steps can be played while the rest of the route is calculated.
+                var codes=dynamicCodes(initial);
+                var draw=heightMap(heights,codes);
+                preview.accept(new Result(map,initialWet,List.copyOf(steps),state.pocketWater().size(),null,null,
+                        true,open,refill,pockets,outline(initialWet,map.open(),draw),
+                        DrainShape.mesh(steps.getFirst().drain(),initialWet,draw),
+                        new Drainage.Summary(initialSources,initialWet.size()-initialSources,natural,sources(state),true,renewalRisk),
+                        false,codes));
+                previewAt*=4;
+            }
+            if(budget.exhausted()){limited=true;break;}
+        }
+        if(!state.pocketWater().isEmpty()&&(steps.size()>=MAX_STEPS||budget.exhausted())){limited=true;partition|=data.renewal()&&refill;}
+        Divider suggestion=null;
+        if(walls && split==null && initialSources>1 && !open && data.renewal()
+                && (partition || !state.pocketWater().isEmpty() || steps.size()>3)
+                && initialWet.stream().anyMatch(p->initialWet.contains(p.above(2)))){
+            var layout=DividerLayout.find(map,placements,data,eye);
+            if(layout!=null && (!state.pocketWater().isEmpty() || layout.route.size()<steps.size())){
+                suggestion=layout;
+                steps.clear();
+                state=initial;
+                natural=0;
+                partition=true;
             }
         }
-        if(!state.pocketWater().isEmpty()&&(steps.size()>=MAX_STEPS||evals>=MAX_EVAL_ROUTE||work>=MAX_VIRTUAL_WORK)){limited=true;partition|=data.renewal()&&refill;}
-        var suggestion=split==null&&pockets==1&&initialSources>1&&(partition||open||steps.size()>1||!state.pocketWater().isEmpty())?suggest(map):null;
+        if(suggestion==null && walls && split==null && pockets==1 && initialSources>1 && !state.pocketWater().isEmpty())
+            suggestion=suggest(map,placements,data,eye);
         var codes=dynamicCodes(initial);var drawHeights=heightMap(heights,codes);
         var summary=new Drainage.Summary(initialSources,initialWet.size()-initialSources,natural,sources(state),partial||limited,renewalRisk);
         return new Result(map,initialWet,List.copyOf(steps),state.pocketWater().size(),suggestion,split==null?null:split.wall,
                 partial||limited,open,refill,components(initialWet),outline(initialWet,map.open(),drawHeights),
                 steps.isEmpty()?List.of():DrainShape.mesh(steps.getFirst().drain(),initialWet,drawHeights),summary,partition,codes);
     }
+    static Result afterConstruction(Result old,Map<BlockPos,Float> heights){
+        var wall=old.suggestion();
+        var remaining=new HashSet<>(old.pocket());
+        remaining.removeAll(wall.blocks);
+        var codes=new HashMap<>(old.waterCodes());
+        codes.keySet().retainAll(remaining);
+        var wet=Set.copyOf(remaining);
+        var steps=wall.route;
+        int sources=(int)codes.values().stream().filter(c->c==8).count();
+        var summary=new Drainage.Summary(sources,wet.size()-sources,0,0,old.partial,false);
+        return new Result(old.survey,wet,steps,0,null,null,old.partial,old.open,
+                steps.stream().anyMatch(Step::refill),components(wet),outline(wet,old.survey.open(),heights),
+                DrainShape.mesh(steps.getFirst().drain,wet,heights),summary,false,Map.copyOf(codes));
+    }
+
     private static boolean partial(WaterSurvey.MapView map,Set<BlockPos> pocket){
         return map.seed()==null||!Collections.disjoint(pocket,map.blind())||!map.unseenHistory().isEmpty()
                 ||!Collections.disjoint(map.bridges(),map.blind())||pocket.isEmpty()&&!map.blind().isEmpty();
@@ -223,12 +258,131 @@ final class DrainRoute {
     private static Map<BlockPos,Float> heightMap(Map<BlockPos,Float> known,Map<BlockPos,Integer> codes){
         var h=new HashMap<>(known);codes.forEach((p,c)->h.put(p,Math.min(8,c)/9f));return h;
     }
-    private static boolean betterSettled(Step a,Step b,boolean first){
-        if(a.sources()!=b.sources())return a.sources()>b.sources();
-        if(a.durable()!=b.durable())return a.durable()>b.durable();
-        if(a.refillCells().size()!=b.refillCells().size())return a.refillCells().size()<b.refillCells().size();
-        if(a.drain().absorbed().isEmpty()!=b.drain().absorbed().isEmpty())return !a.drain().absorbed().isEmpty();
-        return first&&a.spot().inReach()&&!b.spot().inReach();
+    static final class Budget {
+        int evals,refills;
+        long work;
+        void charge(WaterSettlement.Result r){evals++;work+=Math.max(1,r.work());}
+        boolean exhausted(){return evals>=MAX_EVAL_ROUTE || work>=MAX_VIRTUAL_WORK;}
+    }
+
+    static Evaluated simulate(WaterSettlement.State state,Spot spot,boolean renewal,Budget budget){
+        var p=spot.pos;
+        if(!state.pocketWater().contains(p) || !spot.midair() && !state.supportExists(spot.support))return null;
+        var search=new SpongeSearch(p,q->state.fixedExternal().contains(q)?SpongeSearch.Cell.UNKNOWN:state.cell(q));
+        while(search.result()==null)search.advance(128);
+        var drain=search.result();
+        var now=new ArrayList<>(drain.absorbed());now.add(p);
+        return evaluate(state,new Immediate(spot,drain,now.size(),now,0,0),renewal,budget);
+    }
+
+    private static Evaluated evaluate(WaterSettlement.State state,Immediate c,boolean renewal,Budget budget) {
+        interrupted();
+        var r=WaterSettlement.afterSponge(state,c.spot.pos,c.drain.absorbed(),renewal);
+        budget.charge(r);
+        if(r.limited())return null;
+        var next=r.state();
+        int removedSources=sources(state)-sources(next);
+        int durable=state.pocketWater().size()-next.pocketWater().size();
+        // Replacing water with a sponge is displacement, not lasting drainage.
+        int displaced=state.pocketWater().contains(c.spot.pos)?1:0;
+        int displacedSource=state.code(c.spot.pos)==8?1:0;
+        if(!next.pocketWater().isEmpty() && durable<=displaced && removedSources<=displacedSource){
+            budget.refills++;
+            return null;
+        }
+        var back=new HashSet<BlockPos>();var renewed=new HashSet<BlockPos>();
+        var settles=new HashSet<BlockPos>();var expected=new HashMap<BlockPos,Integer>();
+        var touched=new HashSet<>(r.touched());touched.addAll(c.now);touched.add(c.spot.pos);
+        for(var p:touched){
+            int code=next.code(p);expected.put(p,code);
+            boolean absorbed=c.now.contains(p);
+            if(absorbed&&code>0)back.add(p);
+            if(code==8&&(state.code(p)!=8||absorbed))renewed.add(p);
+            if(code==0&&state.code(p)>0&&!absorbed)settles.add(p);
+        }
+        var actual=new SpongeSearch.Plan(c.spot.pos,c.drain.absorbed(),Set.copyOf(back),c.drain.uncertainEdges(),c.drain.partial()||r.partial());
+        var step=new Step(c.spot,actual,c.removed,removedSources,Set.copyOf(settles),!back.isEmpty(),
+                !renewed.isEmpty(),Set.copyOf(back),Set.copyOf(renewed),Map.copyOf(expected),durable,r.ticks());
+        double score=removedSources*3+durable-back.size()*.05-1;
+        if(next.pocketWater().isEmpty())score+=500;
+        return new Evaluated(step,next,r.partial(),score);
+    }
+
+    private record Ranked(Spot spot,double rank) {}
+    private static List<Immediate> frontier(WaterSettlement.State state,List<Spot> spots,Vec3 cursor,boolean first,boolean broad) {
+        var water=state.pocketWater();
+        var ranked=new ArrayList<Ranked>();
+        var regions=new LinkedHashMap<Long,Ranked>();
+        for(var s:spots) {
+            var p=s.pos;
+            if(state.blocked().contains(p) || state.blocked().contains(s.support)
+                    || (s.midair()?!water.contains(p):!state.supportExists(s.support)))continue;
+            if(!water.contains(p)&&!touchesWet(water,p))continue;
+            double distance=Math.sqrt(s.hit.distanceToSqr(cursor));
+            int sides=0;
+            for(var d:Direction.Plane.HORIZONTAL)if(!water.contains(p.relative(d)))sides++;
+            // Stagger the sample grid across layers.
+            int y=Math.floorDiv(p.getY(),4);
+            int x=Math.floorDiv(p.getX()+2*(y&1),5);
+            int z=Math.floorDiv(p.getZ()+2*((x+y)&1),5);
+            double rank=(state.code(p)==8?12:0)+(water.contains(p.above())?0:8)
+                    +sides*3+(first&&s.inReach?10:0)-Math.min(24,distance*.85);
+            var r=new Ranked(s,rank);ranked.add(r);
+            regions.merge(BlockPos.asLong(x,y,z),r,(a,b)->a.rank>=b.rank?a:b);
+        }
+        var candidates=new LinkedHashSet<Ranked>();
+        int cap=water.size()<=160?Math.max(MAX_SPOTS,ranked.size()):broad?MAX_SPOTS:48;
+        ranked.stream().sorted(Comparator.comparingDouble(Ranked::rank).reversed()).limit(cap/3).forEach(candidates::add);
+        spread(candidates,new ArrayList<>(regions.values()),cap/3);
+        spread(candidates,ranked,cap-candidates.size());
+        // Preserve scarce source sites even when the spatial sample is full.
+        if(broad && sources(state)<=24) {
+            ranked.stream().filter(r->state.code(r.spot.pos)==8).forEach(candidates::add);
+        }
+        var choices=new ArrayList<Immediate>();
+        for(var r:candidates){
+            interrupted();
+            var p=r.spot.pos;
+            var search=new SpongeSearch(p,q->state.fixedExternal().contains(q)?SpongeSearch.Cell.UNKNOWN:state.cell(q));
+            while(search.result()==null)search.advance(128);
+            var drain=search.result();
+            var now=new ArrayList<>(drain.absorbed());
+            if(water.contains(p))now.add(p);
+            int count=0;for(var q:now)if(state.code(q)==8)count++;
+            if(count==0)continue;
+            choices.add(new Immediate(r.spot,drain,now.size(),List.copyOf(now),count,
+                    count*3+drain.sheltered()*.55+r.rank));
+        }
+        choices.sort(Comparator.comparingDouble(Immediate::priority).reversed());
+        var diverse=new LinkedHashSet<Immediate>();
+        int limit=water.size()<=160?(broad?32:6):broad?10:2;
+        if(water.size()<=160){
+            // A finishing placement can be several blocks from the previous sponge.
+            choices.stream().filter(c->c.removed==water.size()).findFirst().ifPresent(diverse::add);
+            if(broad)choices.stream().sorted(Comparator.comparingInt(Immediate::sources).reversed())
+                    .limit(10).forEach(diverse::add);
+        }
+        // Deep interior sites win on immediate volume. Include exposed
+        // shoreline alternatives in the fluid simulation as well.
+        if(broad && water.size()>64){
+            choices.stream().filter(c->!water.contains(c.spot.pos.above()))
+                    .sorted(Comparator.comparingLong(c->java.util.stream.Stream.of(Direction.NORTH,Direction.SOUTH,
+                            Direction.WEST,Direction.EAST).filter(d->water.contains(c.spot.pos.relative(d))).count()))
+                    .limit(3).forEach(diverse::add);
+        }
+        for(var c:choices) {
+            if(diverse.stream().noneMatch(d->d.spot.pos.distManhattan(c.spot.pos)<4))diverse.add(c);
+            if(diverse.size()>=limit-1)break;
+        }
+        if(!choices.isEmpty())diverse.add(choices.stream().max(Comparator.comparingInt(Immediate::sources)).orElseThrow());
+        for(var c:choices){if(diverse.size()>=limit)break;diverse.add(c);}
+        return List.copyOf(diverse);
+    }
+
+    private static <T> void spread(Set<T> out,List<T> items,int slots) {
+        if(slots<=0)return;
+        if(items.size()<=slots){out.addAll(items);return;}
+        for(int i=0;i<slots;i++)out.add(items.get((int)((long)i*(items.size()-1)/Math.max(1,slots-1))));
     }
 
     /** A confirmed placement consumes its exact predicted post-settle state. */
@@ -238,6 +392,7 @@ final class DrainRoute {
         var codes=new HashMap<>(old.waterCodes());
         if(step.expectedWater().isEmpty()){
             remaining.remove(step.spot().pos());remaining.removeAll(step.drain().absorbed());remaining.removeAll(step.settling());
+            codes.keySet().retainAll(remaining);
         } else for(var e:step.expectedWater().entrySet()){
             if(e.getValue()==0){remaining.remove(e.getKey());codes.remove(e.getKey());}
             else{remaining.add(e.getKey());codes.put(e.getKey(),e.getValue());}
@@ -269,8 +424,7 @@ final class DrainRoute {
     }
 
     private static boolean better(Step a, Step b, boolean first, int complete) {
-        // Leaving even one source can refill a room. Finishing the visible closed pocket
-        // in one go is worth moving a few blocks to reach the right spot.
+        // A single remaining source can refill a room.
         if ((a.removed==complete)!=(b.removed==complete)) return a.removed==complete;
         // Prefer a spot within use range when it saves about as much water.
         int aScore = a.drain.sheltered() + (a.removed - a.drain.absorbed().size());
@@ -291,8 +445,7 @@ final class DrainRoute {
                 .thenComparingInt(s->s.pos.getZ()).thenComparingInt(s->s.pos.getY());
         var sorted=valid.stream().sorted(order).toList();
         var sample=new LinkedHashSet<Spot>();
-        // Reserve candidates around actual sources (particularly the lone elevated source
-        // of a much larger puddle). The rest of the sample still spans the whole basin.
+        // Reserve sample slots near isolated sources.
         var feed=sources.stream().filter(water::contains).sorted(Comparator.comparingInt((BlockPos p)->p.getX())
                 .thenComparingInt(p->p.getZ()).thenComparingInt(p->p.getY())).toList();
         int focuses=Math.min(64,feed.size()), per=focuses==0?0:Math.min(8,64/focuses);
@@ -301,8 +454,7 @@ final class DrainRoute {
             sorted.stream().filter(s->s.pos().distManhattan(p)<=SpongeSearch.RANGE)
                     .sorted(Comparator.comparingInt(s->s.pos().distManhattan(p))).limit(per).forEach(sample::add);
         }
-        // Reserve central placements: a one-cell offset can turn a dry room into a refill.
-        // Sort signed coordinates directly; packed positions wrap when Z crosses zero.
+        // Packed positions wrap at Z zero, so sort by signed coordinates.
         long x=0,y=0,z=0;
         for(var p:water) { x+=p.getX(); y+=p.getY(); z+=p.getZ(); }
         double n=Math.max(1,water.size());
@@ -325,7 +477,12 @@ final class DrainRoute {
     }
 
     private static Divider suggest(WaterSurvey.MapView map) {
-        Divider best = null; double bestCost = Double.POSITIVE_INFINITY;
+        return suggest(map,List.of(),null,Vec3.ZERO);
+    }
+
+    private record WallOption(Split split,double cost) {}
+    private static Divider suggest(WaterSurvey.MapView map,List<Spot> placements,Drainage.Data data,Vec3 eye) {
+        var shortlist=new ArrayList<WallOption>();
         for (boolean xAxis : new boolean[]{true, false}) {
             var planes=new TreeMap<Integer,Integer>();
             for(var p:map.water())planes.merge(coordinate(p,xAxis),1,Integer::sum);
@@ -354,10 +511,33 @@ final class DrainRoute {
                     var n = w.relative(side);
                     if (coordinate(n,xAxis) == k && map.water().contains(n) && !s.wall.blocks.contains(n)) exposed++;
                 }
-                // Put the wall in the throat, not one block out in the wider room.
                 double cost = (s.wall.blocks.size() + .5 * exposed) / Math.sqrt(Math.min(a,b));
-                if (cost < bestCost) { best = s.wall; bestCost = cost; }
+                shortlist.add(new WallOption(s,cost));
+                shortlist.sort(Comparator.comparingDouble(WallOption::cost));
+                if(shortlist.size()>5)shortlist.removeLast();
             }
+        }
+        if(shortlist.isEmpty())return null;
+        if(data==null)return shortlist.getFirst().split.wall;
+        // Estimate how many sources each sponge clears on both sides.
+        double bestCost=Double.POSITIVE_INFINITY;
+        Divider best=null;
+        for(var option:shortlist){
+            var s=option.split;
+            var other=new HashSet<>(map.water());
+            other.removeAll(s.pocket);other.removeAll(s.wall.blocks);
+            double cost=option.cost;
+            for(var side:List.of(s.pocket,other)){
+                var initial=WaterSettlement.initial(data,side,s.wall.blocks);
+                var state=WaterSettlement.settle(initial,data.renewal()).state();
+                int count=sources(state),gain=0;
+                for(var c:frontier(state,placements,eye,false,false)){
+                    var result=WaterSettlement.afterSponge(state,c.spot.pos,c.drain.absorbed(),data.renewal());
+                    if(!result.limited())gain=Math.max(gain,count-sources(result.state()));
+                }
+                cost+=count/(double)Math.max(1,gain)/Math.sqrt(map.water().size());
+            }
+            if(cost<bestCost){bestCost=cost;best=s.wall;}
         }
         return best;
     }
@@ -375,7 +555,7 @@ final class DrainRoute {
                 var n = p.relative(side);
                 if (!map.water().contains(n) || pocket.contains(n)) continue;
                 if (coordinate(n,axis) == k) {
-                    if (map.cell(n) == SpongeSearch.Cell.WATERLOGGED || wall.size() >= 128 && !wall.contains(n)) return null;
+                    if (map.cell(n) == SpongeSearch.Cell.WATERLOGGED || wall.size() >= 256 && !wall.contains(n)) return null;
                     wall.add(n);
                 } else if (pocket.add(n)) q.add(n);
             }

@@ -45,8 +45,6 @@ final class AreaPlanner {
     }
     static boolean used;
     private static boolean selectHint, keyReady;
-    private static ClientLevel hintLevel;
-    private static int checkHintAt;
     static boolean showSelectHint() { return selectHint; }
     static boolean keyReady() { return keyReady; }
     private final ClientLevel level;
@@ -57,6 +55,8 @@ final class AreaPlanner {
     private Map<BlockPos,VerifiedSpot> spots=Map.of();
     private Capture capture;
     private Future<DrainRoute.Result> pending;
+    private java.util.concurrent.atomic.AtomicReference<DrainRoute.Result> preview;
+    private boolean wallsEnabled=SpongePlanner.SETTINGS.showDivider;
     private DrainRoute.Result display;
     private DrainRoute.Divider divider;
     private int refreshAt, dirtySince=-1, maxWaterBlocks;
@@ -71,11 +71,18 @@ final class AreaPlanner {
     private final Map<BlockPos,Mismatch> verifyMismatch=new HashMap<>();
     private record Mismatch(int code,int first,int checks) {}
     private record Delta(WaterObservation before,WaterObservation after) {}
+    private boolean click=SpongePlanner.SETTINGS.midairClick;
+    private boolean midair = SpongePlanner.SETTINGS.midairPlanning;
     private boolean renewal;
     private boolean needsSurvey=true, visible, unavailable;
     private int recheckAt;
-    private int surveys; // For the native regression probe; never used to decide when to survey.
+    private int surveys; // Client probe counter
     private WallGuide guide;
+    private int completeAt;
+    private DrainRoute.Divider automatic(){
+        var wall=display==null?null:display.suggestion();
+        return wallsEnabled && divider==null && wall!=null && wall.automatic()?wall:null;
+    }
     record WallGuide(Set<BlockPos> unfinished, int unseen) {}
     static WallGuide construction() { return selected==null?null:selected.guide; }
     private Snapshot last;
@@ -91,9 +98,9 @@ final class AreaPlanner {
     static boolean selected() { return selected != null; }
     static DrainRoute.Result result() { return selected == null || !selected.visible ? null : selected.display; }
     static DrainRoute.Result constructionForecast() {
-        return selected==null || selected.guide==null || selected.display==null || selected.display.modeled()==null ? null : selected.display;
+        return selected==null || selected.guide==null || selected.display==null || selected.display.modeled()==null && selected.automatic()==null ? null : selected.display;
     }
-    static boolean hasDivider() { return selected != null && selected.divider != null; }
+    static boolean hasDivider() { return selected != null && (selected.divider != null || selected.automatic()!=null); }
     static boolean unavailable() { return selected!=null && selected.unavailable; }
     static boolean remembered() { return selected!=null && (selected.changes.hasUnverified()
             || selected.last!=null && selected.last.remembered()); }
@@ -120,16 +127,24 @@ final class AreaPlanner {
     }
 
     static void settingsChanged() {
-        hintLevel=null;
         if(!SpongePlanner.SETTINGS.enabled) { clear(); return; }
         if(selected==null) return;
+        if(selected.midair!=SpongePlanner.SETTINGS.midairPlanning || selected.click!=SpongePlanner.SETTINGS.midairClick) {
+            selected.click=SpongePlanner.SETTINGS.midairClick;
+            selected.midair=SpongePlanner.SETTINGS.midairPlanning;
+            selected.spots=Map.of();
+            selected.display=null;
+            selected.cancel();
+            selected.requestSurvey(false);
+        }
         if(selected.maxWaterBlocks!=SpongePlanner.SETTINGS.maxWaterBlocks) {
             selected.maxWaterBlocks=SpongePlanner.SETTINGS.maxWaterBlocks; selected.cancel(); selected.requestSurvey(false);
         }
         if(selected.renewal!=sourceRenewal(selected.level)) {
             selected.renewal=sourceRenewal(selected.level); selected.replan();
         }
-        if(!SpongePlanner.SETTINGS.showDivider && selected.divider!=null) {
+        if(selected.wallsEnabled!=SpongePlanner.SETTINGS.showDivider) {
+            selected.wallsEnabled=SpongePlanner.SETTINGS.showDivider;
             selected.divider=null; selected.guide=null; selected.replan();
         }
     }
@@ -141,12 +156,11 @@ final class AreaPlanner {
 
     private void cancel() {
         if (pending != null) pending.cancel(true);
-        pending = null; capture = null;
+        pending = null; preview=null; capture = null;
     }
 
     private void requestSurvey(boolean debounce) {
-        // The last complete route stays on screen while the replacement is made.
-        // Do not cancel a running capture for every individual fluid update.
+        // Coalesce fluid updates while the current route stays visible.
         needsSurvey=true;
         if(!debounce) { dirtySince=-1; refreshAt=clock; return; }
         if(dirtySince<0) dirtySince=clock;
@@ -155,17 +169,22 @@ final class AreaPlanner {
 
     private void submit() {
         var snapshot=last; var virtual=divider;
+        boolean walls=SpongePlanner.SETTINGS.showDivider;
+        var eye=Minecraft.getInstance().player.getEyePosition();
         var drainage=snapshot.drainage().withRenewal(renewal);
+        var progress=new java.util.concurrent.atomic.AtomicReference<DrainRoute.Result>();
+        preview=virtual==null && display==null && snapshot.map().water().size()>1536?progress:null;
+        boolean publish=preview!=null;
         pending=WORKER.submit(()->{
             var ordered=new LinkedHashSet<>(DrainRoute.sample(snapshot.spots(),snapshot.eye(),snapshot.map().seed(),snapshot.map().water(),drainage.sources()));
             ordered.addAll(snapshot.spots());
-            return DrainRoute.plan(snapshot.map(),List.copyOf(ordered),snapshot.heights(),virtual,drainage);
+            return DrainRoute.plan(snapshot.map(),List.copyOf(ordered),snapshot.heights(),virtual,drainage,eye,walls,publish?progress::set:null);
         });
     }
 
     private void replan() {
-        // Trying a divider only changes the route, never the identity of the selected body.
-        if(projected){ requestSurvey(false); return; }
+        // Divider previews reuse the selected pool.
+        if(projected || automatic()!=null){ requestSurvey(false); return; }
         if(needsSurvey || capture!=null || last==null) return;
         if(pending!=null) pending.cancel(true);
         projected=false; clearExpected(); submit();
@@ -182,6 +201,7 @@ final class AreaPlanner {
             if (!keyReady) { if (active || selected!=null) SpongePlanner.warnKey(mc); continue; }
             if (selected != null) {
                 if ((active || selected.guide!=null) && mc.player.isShiftKeyDown()) {
+                    if(selected.automatic()!=null)continue;
                     if (selected.divider != null) { selected.divider = null; selected.guide=null; selected.replan(); }
                     else if (SpongePlanner.SETTINGS.showDivider && selected.display != null && selected.display.suggestion() != null) {
                         selected.divider = selected.display.suggestion(); selected.replan();
@@ -194,17 +214,20 @@ final class AreaPlanner {
             }
         }
         if (selected==null) {
-            selectHint=active && SpongePlanner.SETTINGS.showLabel;
+            selectHint=active && keyReady && SpongePlanner.SETTINGS.showLabel && aimAtWater(mc)!=null;
             return false;
         }
-        selectHint=false; hintLevel=null;
+        selectHint=false;
         boolean actualRenewal=sourceRenewal(selected.level);
         if(selected.renewal!=actualRenewal){selected.renewal=actualRenewal;selected.replan();}
         selected.unavailable=!selected.hasLoadedSurveyChunk();
         selected.visible=active && !selected.unavailable;
+        if(selected.automatic()!=null && !selected.needsSurvey && selected.capture==null && selected.pending==null && !selected.unavailable && (active || selected.canBuildGuide(mc))){
+            if(selected.guide==null || clock%3==0)selected.measureWall(mc);
+            if(selected.automatic()!=null)return true;
+        }
         if (!selected.visible) {
-            // Hiding the HUD or switching tools pauses work, not the survey. Block updates
-            // are still queued and checked when a dry sponge is held again.
+            // Block updates queue while the preview is hidden.
             if (!selected.unavailable && selected.canBuildGuide(mc)) {
                 if (selected.guide==null || clock%3==0) selected.measureWall(mc);
                 return true;
@@ -217,15 +240,14 @@ final class AreaPlanner {
     }
 
     private boolean hasLoadedSurveyChunk() {
-        // A long survey can extend far beyond the original seed. Pause only if
-        // none of its previously observed chunks are currently available.
+        // The seed can unload while the far end of the pool stays loaded.
         if(VisibleWater.chunkLoaded(level,anchor))return true;
         for(var c:surveyChunks)if(level.getChunkSource().hasChunk(c.x(),c.z()))return true;
         return false;
     }
 
     private boolean canBuildGuide(Minecraft mc) {
-        if (divider==null || mc.gui.screen()!=null || mc.gui.hud.isHidden() || SpongePlanner.SETTINGS.opacity<=0
+        if (divider==null && automatic()==null || mc.gui.screen()!=null || mc.gui.hud.isHidden() || SpongePlanner.SETTINGS.opacity<=0
                 || mc.getCameraEntity()!=mc.player || mc.player.isSpectator() || !mc.player.mayBuild()) return false;
         var held=mc.player.getMainHandItem();
         if (held.isEmpty()) held=mc.player.getOffhandItem();
@@ -235,6 +257,32 @@ final class AreaPlanner {
     private void measureWall(Minecraft mc) {
         var open=new LinkedHashSet<BlockPos>(); int unseen=0;
         var eye=mc.player.getEyePosition();
+        var layout=automatic();
+        if(layout!=null){
+            // These cells were surveyed as water. Keep their markers until a
+            // full block occupies each position, including submerged courses.
+            for(var p:layout.blocks()){
+                if(!VisibleWater.chunkLoaded(level,p)){unseen++;continue;}
+                var state=level.getBlockState(p);
+                if(!state.getFluidState().isEmpty() || !state.isCollisionShapeFullBlock(level,p))open.add(p);
+            }
+            guide=new WallGuide(Set.copyOf(open),unseen);
+            if(!open.isEmpty() || unseen>0){completeAt=0;return;}
+            if(completeAt==0){completeAt=clock+5;return;}
+            if(clock<completeAt)return;
+            for(var p:layout.blocks()){
+                var state=level.getBlockState(p);
+                changes.observe(p,state);
+                knowledge.put(p,WaterObservation.seen(level,p,state));
+                deltas.remove(p);
+                memory.remove(p);
+            }
+            display=DrainRoute.afterConstruction(display,last.heights());
+            projected=true;
+            completeAt=0;
+            guide=null;
+            return;
+        }
         for (var p:divider.blocks()) {
             if (!VisibleWater.chunkLoaded(mc.level,p) || !VisibleWater.canSee(mc.level,mc.player,eye,p)) { unseen++; continue; }
             var state=mc.level.getBlockState(p);
@@ -246,7 +294,7 @@ final class AreaPlanner {
     private static BlockPos aimAtWater(Minecraft mc) {
         Vec3 start = mc.player.getEyePosition(), end = start.add(mc.player.getViewVector(1).scale((mc.options.getEffectiveRenderDistance()+1)*16.0));
         if (!VisibleWater.loaded(mc.level,start,end)) {
-            // Water in the last loaded chunk is still selectable; don't raycast into the missing one.
+            // Clip the ray at the last loaded chunk.
             double low=0, high=1;
             for (int i=0;i<12;i++) {
                 double mid=(low+high)*.5;
@@ -265,8 +313,7 @@ final class AreaPlanner {
     }
 
     private void advance(Minecraft mc) {
-        // A material change journal is not a new scan. First sample only changed,
-        // visible cells; then match a confirmed wet sponge against the pinned step.
+        // Check changed cells before advancing the route.
         if(changes.pending() && clock>=recheckAt) {
             Vec3 now=mc.player.getEyePosition();
             if(display!=null&&!display.steps().isEmpty()) changes.prioritize(display.steps().getFirst().spot().pos());
@@ -284,16 +331,13 @@ final class AreaPlanner {
         }
         consumePlacement();
         if(dryAwait!=null&&clock>=dryConfirmUntil){dryAwait=null;requestSurvey(true);}
-        // Let the server's block/section packets coalesce before deciding an edit was
-        // unexpected. A dry client-predicted sponge isn't a confirmed placement.
+        // Server updates for one placement can span several packets.
         if(!deltas.isEmpty() && (clock>=deltaAt+7||clock>=deltaStart+24)) {
             boolean dirty=false;
             for(var entry:deltas.entrySet()) {
                 var p=entry.getKey();var d=entry.getValue();
                 if(d.after().sameMaterial(d.before()))continue;
-                // Changes already incorporated by the in-progress survey do not
-                // invalidate its snapshot. A not-yet-read cell will use the latest
-                // visible observation when it is reached.
+                // The active survey already covers these changes.
                 if(capture!=null) {
                     var sampled=capture.visible.sampled(p);
                     if(sampled==null||d.after().sameMaterial(sampled))continue;
@@ -307,11 +351,20 @@ final class AreaPlanner {
             if(dirty) requestSurvey(true);
         }
         verifySettled(mc);
+        if(preview!=null && pending!=null && !pending.isDone()){
+            var latest=preview.getAndSet(null);
+            if(latest!=null){
+                display=latest;
+                memory.addAll(latest.pocket());
+            }
+        }
         if (pending != null && pending.isDone()) {
+            preview=null;
             try {
                 display = pending.get(); projected=false; clearExpected();
-                // A virtual divider isn't a new body of water. Maintain the actual survey,
-                // including the other side until a real solid partition separates it.
+                completeAt=0;
+                if(automatic()!=null)measureWall(mc);
+                // Keep both sides in memory during a divider preview.
                 if (divider != null && display.modeled() == null) divider = null;
                 var actual=display.survey();
                 memory.clear();
@@ -341,8 +394,7 @@ final class AreaPlanner {
         if (capture.advance(mc)) {
             var map=capture.survey.result(); var remembered=!capture.visible.remembered().isEmpty();
             if(remembered) {
-                // The old states are previous observations, not the current contents of a
-                // hidden block. Mark this forecast partial even when only a boundary is old.
+                // Remembered blocks make the forecast partial.
                 var blind=new HashSet<>(map.blind()); blind.addAll(map.water()); blind.addAll(map.bridges());
                 map=new WaterSurvey.MapView(map.seed(),map.water(),map.cells(),map.open(),Set.copyOf(blind),
                         map.bridges(),map.unseenHistory(),map.sealed());
@@ -361,7 +413,7 @@ final class AreaPlanner {
     }
 
     private void consumePlacement() {
-        if(display==null || display.modeled()!=null || display.steps().isEmpty() || needsSurvey || capture!=null || pending!=null)return;
+        if(display==null || display.modeled()!=null || display.steps().isEmpty() || divider!=null)return;
         var step=display.steps().getFirst();var pos=step.spot().pos();
         var delta=deltas.get(pos);var actual=delta==null?knowledge.get(pos):delta.after();
         if(actual==null)return;
@@ -371,15 +423,20 @@ final class AreaPlanner {
                 &&actual.state().is(net.minecraft.world.level.block.Blocks.SPONGE);
         if(!wet&&!dry)return;
         serverConfirmed=null;dryAwait=null;
+        // Discard work based on the previous step.
+        if(needsSurvey || capture!=null || pending!=null) {
+            cancel();
+            requestSurvey(true);
+        }
         confirmedSponges.add(pos);
         expectedWater.putAll(step.expectedWater());verifyWater.addAll(step.expectedWater().keySet());
         for(var p:step.expectedWater().keySet())verifyMismatch.remove(p);
-        // The engine simulates vanilla ticks, including refills. The extra margin
-        // is for queued server packets; expected fluid edits extend the quiet time.
+        // Allow time for delayed fluid updates.
         settleUntil=clock+(int)Math.min(3600,Math.max(80,step.settleTicks()*2+45));verifyAt=settleUntil;
         display=DrainRoute.advance(display,last==null?Map.of():last.heights());
         memory.addAll(display.pocket());for(var p:display.pocket())surveyChunks.add(new ChunkKey(p));
         projected=true;
+        if(display.steps().isEmpty() && display.unplanned()>0) requestSurvey(true);
     }
 
     private boolean accept(BlockPos p,Delta d) {
@@ -393,17 +450,13 @@ final class AreaPlanner {
         Integer expected=expectedWater.get(p);
         if(projected&&expected!=null) {
             if(verifyWater.contains(p)||clock<settleUntil) {
-                // All transient fluid states within the simulated affected cells
-                // are allowed while settling, including regeneration. Verify the
-                // exact final level/source identity once the stream is quiet.
+                // Check final water levels after the last fluid update.
                 verifyWater.add(p);verifyMismatch.remove(p);settleUntil=Math.max(settleUntil,clock+25);verifyAt=settleUntil;
                 return true;
             }
             return after.drainage().code()==expected;
         }
-        // Unchanged wet membership/source identity with minor flowing-level
-        // variation does not warrant a global survey. A new source or connection
-        // outside the modeled effect does.
+        // Small flow changes leave the route valid.
         return before.cell().absorbable()&&after.cell().absorbable()
                 &&before.drainage().source()==after.drainage().source()&&before.cell()==after.cell();
     }
@@ -420,10 +473,7 @@ final class AreaPlanner {
             var fluid=level.getFluidState(p);
             int actual=fluid.is(net.minecraft.tags.FluidTags.WATER)?fluid.isSource()?8:fluid.isFalling()?9:fluid.getAmount():0;
             if(actual!=expectedWater.getOrDefault(p,0)){
-                // Client ticks can outrun the server's fluid ticks (especially
-                // tall receding streams). Do not confuse a final thin trickle
-                // with persistent model divergence; require repeated stable
-                // mismatches after the simulation's settling window.
+                // Tall streams can keep draining after the predicted settling time.
                 var old=verifyMismatch.get(p);
                 var mismatch=old!=null&&old.code()==actual?new Mismatch(actual,old.first(),old.checks()+1):new Mismatch(actual,clock,1);
                 verifyMismatch.put(p,mismatch);
@@ -457,19 +507,17 @@ final class AreaPlanner {
         }
 
         boolean advance(Minecraft mc) {
-            long until = System.nanoTime()+2_300_000;
-            int left = 192;
+            long until = System.nanoTime()+3_500_000;
+            int left = 4096;
             while (survey.result() == null && left > 0 && System.nanoTime() < until) {
-                left -= survey.advance(Math.min(left,4));
+                left -= survey.advance(Math.min(left,16));
             }
             if (survey.result() == null) return false;
             if (checks == null) {
                 var map = survey.result();
-                // Wet origins span the whole pocket. Dry neighbors matter for waterlogged cells
-                // and for a player who can reach the rim but not the water itself.
+                // Dry spots along the rim can reach waterlogged blocks.
                 var test = new LinkedHashSet<>(map.water());
-                // The sparse elevated feeder deserves its neighbouring support spots even
-                // when far from the camera. Dense source pools already offer wet origins.
+                // Include supports around isolated sources.
                 var sources=visible.drainage(false).sources(); boolean sparse=sources.size()<=24;
                 for (BlockPos w : map.water()) if (map.cell(w) == SpongeSearch.Cell.WATERLOGGED
                         || sparse && sources.contains(w)
@@ -488,18 +536,27 @@ final class AreaPlanner {
                 if(!visible.wasRemembered(p) && VisibleWater.chunkLoaded(mc.level,p)) {
                     var candidate=Vec3.atCenterOf(p).distanceToSqr(eye)<=64?spot(mc,eye,p):null;
                     if(candidate==null)candidate=knownSpot(mc,p,visible);
+                    if((candidate==null || !candidate.inReach() && SpongePlanner.SETTINGS.midairClick) && SpongePlanner.SETTINGS.midairPlanning
+                            && origin.state().is(net.minecraft.world.level.block.Blocks.WATER)
+                            && survey.result().water().contains(p)) {
+                        var center=Vec3.atCenterOf(p);
+                        var hit=new BlockHitResult(center,Direction.UP,p,false);
+                        if(p.equals(SpongePlanner.placement(mc,hit,false))) {
+                            var floating=new DrainRoute.Spot(p,p,center,mc.player.isWithinBlockInteractionRange(p,0));
+                            valid.put(p,new VerifiedSpot(floating,origin,origin));
+                            continue;
+                        }
+                    }
                     if(candidate!=null) {
                         var support=visible.wasRemembered(candidate.support())?visible.observation(candidate.support()):visible.observeSupport(candidate.support());
-                        // The support ray is live, but do not mix it with an older shape if
-                        // a state transition happened since that block was first sampled.
+                        // The support shape may have changed since capture.
                         if(support!=null && support.state()==mc.level.getBlockState(candidate.support())
                                 && origin.state()==mc.level.getBlockState(p)) {
                             valid.put(p,new VerifiedSpot(candidate,origin,support)); continue;
                         }
                     }
                 }
-                // A verified original placement remains part of the survey when no longer
-                // visible from this angle, provided neither its origin nor support changed.
+                // Reuse a hidden spot while both blocks still match.
                 var old=previousSpots.get(p);
                 if(old!=null && old.origin().sameMaterial(origin)) {
                     var support=visible.observation(old.spot().support());
@@ -515,8 +572,7 @@ final class AreaPlanner {
 
     }
 
-    /** A visible, known support face may be approached later. It does not have
-     * to be on the initial camera ray or already within interaction range. */
+    /** A visible support face the player can approach later. */
     private static DrainRoute.Spot knownSpot(Minecraft mc,BlockPos p,VisibleWater visible) {
         for(var side:SIDES) {
             var support=p.relative(side);var o=visible.observation(support);
@@ -534,7 +590,6 @@ final class AreaPlanner {
     }
 
     private static DrainRoute.Spot spot(Minecraft mc, Vec3 eye, BlockPos p) {
-        // Test a real ray to a support face. A reachable empty cell alone is not a legal click.
         for (Direction side : SIDES) {
             var support = p.relative(side);
             var toward = side.getOpposite();
@@ -542,8 +597,7 @@ final class AreaPlanner {
             var shape = mc.level.getBlockState(support).getShape(mc.level,support,CollisionContext.of(mc.player));
             if (shape.isEmpty()) continue;
             var boxes=shape.toAabbs();
-            // The top of a bottom slab is half a block below a full cube's top face.
-            // Test real outline faces, then ask vanilla which block that click would place.
+            // Use the outline so slabs and other partial blocks work.
             for (int i=0; i<Math.min(6,boxes.size()); i++) {
                 AABB b=boxes.get(i).move(support);
                 double extent=switch (toward.getAxis()) {
@@ -564,6 +618,8 @@ final class AreaPlanner {
 
     enum Aim { AWAY, SNEAK, READY }
     static Aim aimStatus(Minecraft mc,BlockPos next) {
+        if (WaterClick.target(mc,mc.hitResult) instanceof BlockHitResult water
+                && water!=mc.hitResult && water.getType()==HitResult.Type.BLOCK && water.getBlockPos().equals(next)) return Aim.READY;
         if (!(mc.hitResult instanceof BlockHitResult h) || h.getType()!=HitResult.Type.BLOCK
                 || !next.equals(SpongePlanner.placement(mc,h,true))) return Aim.AWAY;
         return SpongeClick.shouldSneak(mc,h.getBlockPos()) ? Aim.SNEAK : Aim.READY;

@@ -14,6 +14,7 @@ final class PreviewSettings {
     private static final Gson JSON = new GsonBuilder().setPrettyPrinting().create();
     boolean enabled = true, compare = true, showWater = true, showEdges = true, showLabel = true;
     boolean showBoundary = true, showRoute = true, showDivider = true, assumeSourceRenewal = true;
+    boolean midairPlanning = true, midairClick = true;
     int opacity = 50, maxWaterBlocks = WaterSurvey.DEFAULT_MAX_WATER;
     double hudX=0,hudY=0;
 
