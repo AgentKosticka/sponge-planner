@@ -62,7 +62,8 @@ final class AreaPlanner {
     private int refreshAt, dirtySince=-1, maxWaterBlocks;
     private final Set<ChunkKey> surveyChunks=new HashSet<>();
     private record ChunkKey(int x,int z) { ChunkKey(BlockPos p){this(p.getX()>>4,p.getZ()>>4);} }
-    private int deltaAt, deltaStart=-1, settleUntil, verifyAt;
+    private int deltaAt, deltaStart=-1, settleUntil, verifyAt, dryConfirmUntil;
+    private BlockPos serverConfirmed,dryAwait;
     private boolean projected;
     private final Map<BlockPos,Delta> deltas=new LinkedHashMap<>();
     private final Map<BlockPos,Integer> expectedWater=new LinkedHashMap<>();
@@ -102,6 +103,15 @@ final class AreaPlanner {
     static void blockChanged(ClientLevel level,BlockPos pos) {
         if(selected!=null && selected.level==level) selected.changes.note(pos);
     }
+    static void serverBlock(ClientLevel level,BlockPos pos,net.minecraft.world.level.block.state.BlockState state){
+        var a=selected;
+        if(a==null||a.level!=level||a.display==null||a.display.modeled()!=null||a.display.steps().isEmpty())return;
+        if(!a.display.steps().getFirst().spot().pos().equals(pos))return;
+        if(state.is(net.minecraft.world.level.block.Blocks.SPONGE)||state.is(net.minecraft.world.level.block.Blocks.WET_SPONGE)){
+            a.serverConfirmed=pos.immutable();a.changes.note(pos);
+        }
+    }
+
     static void chunkLoaded(ClientLevel level,int chunkX,int chunkZ) {
         if(selected!=null && selected.level==level) selected.changes.chunk(chunkX,chunkZ);
     }
@@ -270,6 +280,7 @@ final class AreaPlanner {
             recheckAt=clock+2;
         }
         consumePlacement();
+        if(dryAwait!=null&&clock>=dryConfirmUntil){dryAwait=null;requestSurvey(true);}
         // Let the server's block/section packets coalesce before deciding an edit was
         // unexpected. A dry client-predicted sponge isn't a confirmed placement.
         if(!deltas.isEmpty() && (clock>=deltaAt+7||clock>=deltaStart+24)) {
@@ -343,15 +354,20 @@ final class AreaPlanner {
     private final Set<BlockPos> confirmedSponges=new HashSet<>();
     private void clearExpected() {
         expectedWater.clear();verifyWater.clear();confirmedSponges.clear();
-        settleUntil=0;verifyAt=0;
+        settleUntil=0;verifyAt=0;dryAwait=null;serverConfirmed=null;dryConfirmUntil=0;
     }
 
     private void consumePlacement() {
         if(display==null || display.modeled()!=null || display.steps().isEmpty() || needsSurvey || capture!=null || pending!=null)return;
         var step=display.steps().getFirst();var pos=step.spot().pos();
-        var delta=deltas.get(pos);
-        if(delta==null || !delta.after().state().is(net.minecraft.world.level.block.Blocks.WET_SPONGE)
-                || delta.before()!=null && delta.before().state().is(net.minecraft.world.level.block.Blocks.WET_SPONGE))return;
+        var delta=deltas.get(pos);var actual=delta==null?knowledge.get(pos):delta.after();
+        if(actual==null)return;
+        boolean wet=actual.state().is(net.minecraft.world.level.block.Blocks.WET_SPONGE)
+                &&(pos.equals(serverConfirmed)||delta!=null&&(delta.before()==null||!delta.before().state().is(net.minecraft.world.level.block.Blocks.WET_SPONGE)));
+        boolean dry=step.drain().absorbed().isEmpty()&&pos.equals(serverConfirmed)
+                &&actual.state().is(net.minecraft.world.level.block.Blocks.SPONGE);
+        if(!wet&&!dry)return;
+        serverConfirmed=null;dryAwait=null;
         confirmedSponges.add(pos);
         expectedWater.putAll(step.expectedWater());verifyWater.addAll(step.expectedWater().keySet());
         // The engine simulates vanilla ticks, including refills. The extra margin
@@ -364,7 +380,11 @@ final class AreaPlanner {
 
     private boolean accept(BlockPos p,Delta d) {
         var before=d.before();var after=d.after();
-        if(confirmedSponges.contains(p) && after.state().is(net.minecraft.world.level.block.Blocks.WET_SPONGE))return true;
+        if(confirmedSponges.contains(p)&&(after.state().is(net.minecraft.world.level.block.Blocks.WET_SPONGE)||after.state().is(net.minecraft.world.level.block.Blocks.SPONGE)))return true;
+        if(display!=null&&!display.steps().isEmpty()&&display.steps().getFirst().spot().pos().equals(p)
+                &&display.steps().getFirst().drain().absorbed().isEmpty()&&after.state().is(net.minecraft.world.level.block.Blocks.SPONGE)){
+            dryAwait=p;dryConfirmUntil=clock+40;return true;
+        }
         if(before==null||!after.fluidChange(before))return false;
         Integer expected=expectedWater.get(p);
         if(projected&&expected!=null) {

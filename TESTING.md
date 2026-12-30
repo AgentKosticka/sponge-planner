@@ -25,3 +25,7 @@ Use the separate JVM flag `-Dsponge.routeProbe=true` in a fresh test world. The 
 ## Adjustable survey count
 
 `-Dsponge.capProbe=true` builds an actual continuous, 97-block-long channel. Through the real Cloth config it sets the maximum to 64 and checks the capped water count and HUD warning. Increasing it to 128 yields all 97 blocks including both ends, with exactly one new survey. Moving more than 32 blocks from the initial selection leaves the same forecast pinned. The unit suite also checks a 300-block channel, the maximum 8,192-cell bounded traversal, and migration from the old radius config.
+
+## Actual settled-water oracle
+
+`-Dsponge.settlementProbe=true` compares the predicted immediate sponge absorption and every final known fluid level against actual vanilla ticks in 2×2, 10×10 and 33×33 pools with source conversion on/off, and a waterlogged slab fixture. The large route probe disables renewal and matches expected water codes after two real hand placements. Add `-Dsponge.partitionProbe=true` with `-Dsponge.routeProbe=true -Dsponge.poolHalf=16` to test a renewing reservoir that should give useful divider guidance instead of a misleading complete count.

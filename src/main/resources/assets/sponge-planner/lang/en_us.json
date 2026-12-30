@@ -70,7 +70,7 @@
   "sponge-planner.area.projected_wall": "With divider · water left (est.): %s",
   "sponge-planner.area.projected_dry": "No water expected",
   "sponge-planner.area.water_settling": "Water settling",
-  "sponge-planner.area.partition_required": "Refill prevents drainage · divide water",
+  "sponge-planner.area.partition_required": "Refill makes draining inefficient · divide water",
   "sponge-planner.area.partition_remaining": "Divide remaining water: %s blocks",
   "sponge-planner.area.renewal_assumed_on": "Source renewal assumed on",
   "sponge-planner.area.renewal_assumed_off": "Source renewal assumed off"

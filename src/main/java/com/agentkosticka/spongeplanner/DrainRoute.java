@@ -133,7 +133,7 @@ final class DrainRoute {
                 // Evaluate strong immediate candidates and a spread of different
                 // sites; a smaller edge drain may prevent much more refilling.
                 var ordered=new LinkedHashSet<Immediate>();
-                for(int i=0;i<Math.min(16,immediate.size());i++)ordered.add(immediate.get(i));
+                for(int i=0;i<Math.min(beforeWet>512?4:8,immediate.size());i++)ordered.add(immediate.get(i));
                 var spatial=immediate.stream().sorted(Comparator.comparingInt((Immediate v)->v.spot().pos().getX())
                         .thenComparingInt(v->v.spot().pos().getZ()).thenComparingInt(v->v.spot().pos().getY())).toList();
                 for(int i=0;i<Math.min(8,spatial.size());i++)ordered.add(spatial.get(spatial.size()==1?0:(int)((long)i*(spatial.size()-1)/Math.max(1,Math.min(8,spatial.size())-1))));
@@ -162,6 +162,13 @@ final class DrainRoute {
                     // Merely changing one water cell into a sponge while the
                     // rest regenerates isn't a drainage route. Stop and divide.
                     if(!next.pocketWater().isEmpty()&&netSource<=originSource&&(netSource<0||netWet<=originWater))continue;
+                    // In a renewing reservoir, don't prescribe dozens of sponges
+                    // that remove only a few sources while most of their footprint
+                    // immediately reappears. A partition is the useful next action.
+                    if(data.renewal()&&beforeWet>64&&!next.pocketWater().isEmpty()
+                            && back.size()>=Math.max(8,candidate.removed()/2)
+                            && netSource<Math.max(2,candidate.sources()/4)
+                            && netWet<Math.max(2,candidate.removed()/4))continue;
                     var drain=candidate.drain();
                     var actual=new SpongeSearch.Plan(drain.placement(),drain.absorbed(),Set.copyOf(back),drain.uncertainEdges(),drain.partial()||result.partial());
                     var option=new Step(candidate.spot(),actual,candidate.removed(),netSource,Set.copyOf(settles),!back.isEmpty(),
@@ -184,7 +191,7 @@ final class DrainRoute {
             var step=best.step();steps.add(step);used.add(step.spot().pos());
             state=best.state();partial|=best.partial();refill|=step.refill();renewalRisk|=step.renewalRisk();natural+=step.settling().size();
         }
-        if(!state.pocketWater().isEmpty()&&(steps.size()>=MAX_STEPS||evals>=MAX_EVAL_ROUTE||work>=MAX_VIRTUAL_WORK))limited=true;
+        if(!state.pocketWater().isEmpty()&&(steps.size()>=MAX_STEPS||evals>=MAX_EVAL_ROUTE||work>=MAX_VIRTUAL_WORK)){limited=true;partition|=data.renewal()&&refill;}
         var suggestion=split==null&&pockets==1&&initialSources>1&&(partition||open||steps.size()>1||!state.pocketWater().isEmpty())?suggest(map):null;
         var codes=dynamicCodes(initial);var drawHeights=heightMap(heights,codes);
         var summary=new Drainage.Summary(initialSources,initialWet.size()-initialSources,natural,sources(state),partial||limited,renewalRisk);

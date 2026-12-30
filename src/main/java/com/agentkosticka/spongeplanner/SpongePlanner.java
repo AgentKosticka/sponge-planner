@@ -56,6 +56,11 @@ public final class SpongePlanner implements ClientModInitializer {
                 Identifier.fromNamespaceAndPath("sponge-planner", "forecast"), Overlay::hud);
     }
 
+    public static void serverConfirmedBlock(BlockPos pos,net.minecraft.world.level.block.state.BlockState state) {
+        var mc=Minecraft.getInstance();
+        if(mc.isSameThread()&&mc.level!=null)AreaPlanner.serverBlock(mc.level,pos,state);
+    }
+
     public static void observedBlockChanged(ClientLevel level,BlockPos pos) {
         var mc=Minecraft.getInstance();
         if(mc.isSameThread()) AreaPlanner.blockChanged(level,pos);
