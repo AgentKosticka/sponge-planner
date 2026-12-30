@@ -42,3 +42,9 @@ tasks.register('clientProbeJar', Jar) {
     archiveClassifier = 'probe'
     from sourceSets.clientProbe.output
 }
+
+// Release retries must produce the same JAR bytes from the same commit.
+tasks.withType(AbstractArchiveTask).configureEach {
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+}
