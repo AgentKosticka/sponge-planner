@@ -38,10 +38,18 @@ final class DividerLayout {
         options.add(Set.of());
         for(int parts=2;parts<=Math.min(16,(span+1)/2);parts++){
             int water=span-parts+1;
-            if(water>parts*6 || water<parts*2)continue;
+            if(water>parts*6)continue;
             var planes=new HashSet<Integer>();
             for(int i=1;i<parts;i++)planes.add(bounds.getMin()+i*water/parts+i-1);
             options.add(planes);
+            // Put a short remainder against the rim to keep the middle
+            // sections uniform when the pool width is not divisible.
+            int width=(water+parts-1)/parts;
+            if(water>(parts-1)*width){
+                var edge=new HashSet<Integer>();
+                for(int i=1;i<parts;i++)edge.add(bounds.getMin()+i*(width+1)-1);
+                if(!edge.equals(planes))options.add(edge);
+            }
         }
         options.sort(Comparator.comparingDouble(s->Math.abs((span+1.0)/(s.size()+1)-4)));
         return options;

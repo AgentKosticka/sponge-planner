@@ -157,6 +157,22 @@ class DrainageTest {
         assertEquals(wet.size(),r.unplanned());
         System.out.printf("GRID %d wall=%d sponges=%d%n",width,r.suggestion().blocks().size(),r.suggestion().route().size());
         assertTrue(r.suggestion().automatic());
+        var grid=r.suggestion();
+        for(var p:grid.blocks()){
+            assertTrue(wet.containsKey(p));
+            if(p.getY()>0)assertTrue(grid.blocks().contains(p.below()));
+        }
+        var built=DrainRoute.afterConstruction(r,Map.of());
+        assertEquals(wet.size()-grid.blocks().size(),built.pocket().size());
+        assertEquals(grid.route(),built.steps());
+        while(!built.steps().isEmpty()){
+            var step=built.steps().getFirst();
+            assertTrue(built.pocket().contains(step.spot().pos()));
+            assertTrue(Collections.disjoint(step.drain().absorbed(),grid.blocks()));
+            built=DrainRoute.advance(built,Map.of());
+        }
+        assertTrue(built.pocket().isEmpty());
+        if(width==12)assertNull(DrainRoute.plan(f.map,spots,Map.of(),null,f.data,net.minecraft.world.phys.Vec3.ZERO,false).suggestion());
         assertEquals(2,HudFeedback.areaRows(r,false,false).size());
         assertTrue(RouteDisplay.marked(r,true).isEmpty());
         assertTrue(r.faces().isEmpty());

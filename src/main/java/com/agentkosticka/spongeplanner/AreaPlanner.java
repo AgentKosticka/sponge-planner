@@ -416,6 +416,13 @@ final class AreaPlanner {
         if(display==null || display.modeled()!=null || display.steps().isEmpty() || divider!=null)return;
         var step=display.steps().getFirst();var pos=step.spot().pos();
         var delta=deltas.get(pos);var actual=delta==null?knowledge.get(pos):delta.after();
+        // A completed divider can hide the clicked cell before the next tick.
+        if(pos.equals(serverConfirmed) && VisibleWater.chunkLoaded(level,pos)){
+            var confirmed=level.getBlockState(pos);
+            if(confirmed.is(net.minecraft.world.level.block.Blocks.WET_SPONGE)
+                    || confirmed.is(net.minecraft.world.level.block.Blocks.SPONGE))
+                actual=WaterObservation.seen(level,pos,confirmed);
+        }
         if(actual==null)return;
         boolean wet=actual.state().is(net.minecraft.world.level.block.Blocks.WET_SPONGE)
                 &&(pos.equals(serverConfirmed)||delta!=null&&(delta.before()==null||!delta.before().state().is(net.minecraft.world.level.block.Blocks.WET_SPONGE)));

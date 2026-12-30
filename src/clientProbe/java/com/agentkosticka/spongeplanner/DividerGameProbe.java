@@ -46,14 +46,21 @@ public final class DividerGameProbe {
             check(code(level,s.spot().pos())>0,"target dry");
             level.setBlockAndUpdate(s.spot().pos(),Blocks.SPONGE.defaultBlockState());
             expected.putAll(s.expectedWater());
-            due=level.getGameTime()+Math.max(160,s.settleTicks()+125);
+            due=level.getGameTime()+Math.max(75,s.settleTicks()+60);
             System.out.printf("GRID placement %d/%d pos=%s dry=%d sources=%d wait=%d%n",step,grid.route().size(),s.spot().pos(),s.durable(),s.sources(),due-level.getGameTime());
         }catch(Throwable failure){error=failure;}
     }
     void update(Minecraft mc){
         tick++;
         if(error!=null)throw new AssertionError("divider test",error);
-        if(done){mc.stop();return;}
+        if(done){
+            var route=AreaPlanner.result();
+            if(route!=null && route.steps().isEmpty() && route.pocket().isEmpty()){
+                System.out.println("GRID CLIENT PASS: HUD reached zero");mc.stop();
+            }
+            check(tick<1800,"client route did not finish");
+            return;
+        }
         check(tick<14000 && (phase==4||tick<1400),"grid timeout phase="+phase);
         var server=mc.getSingleplayerServer();var id=mc.player.getUUID();
         if(tick==30)server.execute(()->{
@@ -108,7 +115,7 @@ public final class DividerGameProbe {
         }else if(phase==5 && AreaPlanner.result()!=null && !AreaPlanner.result().steps().isEmpty()){
             check(AreaPlanner.result().steps().equals(grid.route()),"route changed after walls");
             check(AreaPlanner.construction()==null,"guide still active");
-            server.execute(()->server.tickRateManager().setTickRate(120));
+            server.execute(()->server.tickRateManager().setTickRate(200));
             phase=4;
         }else if(phase==4 && tick%3==0)server.execute(()->runStep(server.getPlayerList().getPlayer(id).level()));
     }
