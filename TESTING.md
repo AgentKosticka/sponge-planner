@@ -37,3 +37,7 @@ Run the disposable route probe with both `-Dsponge.routeProbe=true` and `-Dspong
 ## Deep pools
 
 Run the integrated settlement probe with `-Dsponge.settlementProbe=true -Dsponge.deepProbe=true`. With source conversion on, the probe compares center and top-corner placements in 12×12×10 and 16×16×12 pools against vanilla. It also executes the planned two-sponge route in a 3×3×14 shaft, waiting for stable water after each placement.
+
+## Automatic divider layout
+
+Use the disposable client probe with `-Dsponge.gridProbe=true` and `-Dsponge.gridWidth=12` or `16`. It selects the pool from above, checks rendered orange markers and the half-built guide, then builds the remaining walls. The test server places the planned sponges in sequence, allowing at least 75 game ticks per placement and comparing the water level at every surveyed cell. The probe checks the final server and client water counts. The faster tick rate applies to this test world.
