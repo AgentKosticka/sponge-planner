@@ -56,12 +56,12 @@ final class AreaOverlay {
                     Gizmos.rect(face.lo(),face.hi(),face.side(),GizmoStyle.fill(color(c,Math.max(1,a/(face.risk()?2:3)))));
                 }
             }
-            int n = Math.min(s.showRoute ? 3 : 1,r.steps().size());
-            for (int i = n-1; i >= 0; i--) {
-                var p = r.steps().get(i).spot().pos(); var b = new AABB(p).inflate(.016);
+            var markers=RouteDisplay.marked(r,s.showRoute);
+            for (int i = markers.size()-1; i >= 0; i--) {
+                var p = markers.get(i).spot().pos(); var b = new AABB(p).inflate(.016);
                 if (!frustum.isVisible(b)) continue;
                 int c = i == 0 ? GOLD : CHALK;
-                Gizmos.cuboid(b,GizmoStyle.strokeAndFill(color(c,a),i==0?2.5f:1.2f,color(c,Math.max(1,a/(i==0?4:12)))));
+                Gizmos.cuboid(b,GizmoStyle.strokeAndFill(color(c,a),i==0?3f:1.5f,color(c,Math.max(1,a/(i==0?3:7)))));
                 double x = p.getX()+.5, y = p.getY()+1.035, z = p.getZ()+.5;
                 if (i==0) {
                     var cameraLeft=mc.gameRenderer.mainCamera().leftVector();
@@ -80,11 +80,30 @@ final class AreaOverlay {
                     Gizmos.line(center.subtract(horizontal),center.add(horizontal),color(CHALK,a),2f);
                     Gizmos.line(center.subtract(vertical),center.add(vertical),color(CHALK,a),2f);
                 }
-                // One, two and three short stripes also distinguish the order without color.
-                for (int j=0;j<=i;j++) {
-                    double bar = x+(j-i*.5)*.16;
-                    Gizmos.line(new Vec3(bar,y,z-.19),new Vec3(bar,y,z+.19),color(c,a),3f);
-                }
+                // Depth-tested numbers fit on the top face, even when many sites
+                // are marked. The chevron and heavier yellow cube identify the next click.
+                orderNumber(mc,new Vec3(x,y,z),i+1,c,a);
+            }
+        }
+    }
+
+    private static final double[][] NUMBER_SEGMENTS={
+            {-.18,-.28,.18,-.28}, {.18,-.28,.18,0}, {.18,0,.18,.28},
+            {-.18,.28,.18,.28}, {-.18,0,-.18,.28}, {-.18,-.28,-.18,0}, {-.18,0,.18,0}
+    };
+    private static void orderNumber(Minecraft mc,Vec3 center,int digit,int rgb,int a) {
+        var left=mc.gameRenderer.mainCamera().leftVector();
+        var right=new Vec3(-left.x(),0,-left.z()).normalize();
+        var down=new Vec3(-right.z,0,right.x);
+        if(right.lengthSqr()<.5) { right=new Vec3(1,0,0); down=new Vec3(0,0,1); }
+        int total=RouteDisplay.digits(digit); double scale=total==1?1:.76;
+        for(int d=0;d<total;d++) {
+            var base=center.add(right.scale((d-(total-1)*.5)*.36));
+            for(int i=0;i<NUMBER_SEGMENTS.length;i++) if(RouteDisplay.segment(RouteDisplay.digit(digit,d),i)) {
+                var s=NUMBER_SEGMENTS[i];
+                Vec3 from=base.add(right.scale(s[0]*scale)).add(down.scale(s[1]*scale));
+                Vec3 to=base.add(right.scale(s[2]*scale)).add(down.scale(s[3]*scale));
+                Gizmos.line(from,to,color(rgb,a),digit==1?3f:2.4f);
             }
         }
     }
@@ -111,6 +130,8 @@ final class AreaOverlay {
         Component key = SpongePlanner.areaKey.getTranslatedKeyMessage();
         if (guide!=null) {
             rows.add(row(AMBER,"area.building"));
+            var forecast=AreaPlanner.constructionForecast();
+            if(forecast!=null) rows.add(row(CHALK,"area.sponges_after_wall",forecast.steps().size()));
             if (!guide.unfinished().isEmpty()) rows.add(row(CHALK,"area.wall_left",guide.unfinished().size()));
             if (guide.unseen()>0) rows.add(row(MINT,"area.wall_hidden",guide.unseen()));
             if (guide.unfinished().isEmpty() && guide.unseen()==0) rows.add(row(CHALK,"area.wall_done"));
@@ -122,6 +143,7 @@ final class AreaOverlay {
             boolean trial = r.modeled()!=null;
             if(!trial && r.pockets()>1) rows.add(row(SEA,"area.pockets",r.pockets(),r.pocket().size()));
             else rows.add(row(trial?AMBER:SEA,trial?"area.hypothetical":"area.header",r.pocket().size()));
+            rows.add(row(CHALK,RouteDisplay.countKey(r,AreaPlanner.remembered()),r.steps().size()));
             if (trial) rows.add(row(AMBER,r.modeled().blocks().size()==1?"area.wall_one":"area.wall",r.modeled().blocks().size()));
             if (r.pocket().isEmpty()) rows.add(row(CHALK,r.partial()?"area.lost":"area.dry"));
             else if (r.steps().isEmpty()) rows.add(row(AMBER,"area.reposition"));
@@ -129,13 +151,12 @@ final class AreaOverlay {
                 var next = r.steps().getFirst();
                 String action=trial?"area.after":navigation(mc,next.spot());
                 rows.add(new Row(SpongePlanner.text(action).copy().append(" · ").append(SpongePlanner.text("area.count",next.removed())),GOLD));
-                if (r.unplanned()>0) rows.add(row(CHALK,"area.route_count",r.steps().size(),r.unplanned()));
-                else if (r.steps().size()>1) rows.add(row(CHALK,r.refill()?"area.route_refill":"area.route_complete",r.steps().size()));
             }
+            if(r.unplanned()>0) rows.add(row(AMBER,"area.uncovered",r.unplanned()));
             if (r.open()) rows.add(row(AMBER,"area.open"));
             if(AreaPlanner.remembered()) rows.add(row(AMBER,"area.remembered"));
             else if (!r.open() && r.partial()) rows.add(row(AMBER,"partial"));
-            if (r.refill() && r.steps().size()>1 && r.unplanned()>0) rows.add(row(AMBER,"area.before_refill"));
+            if(r.refill()) rows.add(row(AMBER,"area.refill_notice"));
             if (AreaPlanner.keyReady() && (r.modeled()!=null || s.showDivider && r.suggestion()!=null)) {
                 var combination = mc.options.keyShift.getTranslatedKeyMessage().copy().append("+").append(key);
                 rows.add(r.modeled()!=null ? row(MINT,"area.live",combination) :
@@ -157,6 +178,7 @@ final class AreaOverlay {
                     reticle(mc,gui,hit.getLocation(),GOLD);
             }
         }
+        if(guide==null && r!=null) routeBadges(mc,gui,r);
         panel(mc,gui,rows);
     }
 
@@ -200,6 +222,38 @@ final class AreaOverlay {
             int dx=x+i*5,dy=y+i*5;
             gui.fill(dx-1,y-2,dx+2,y+3,border); gui.fill(dx,y-1,dx+1,y+2,ink);
             gui.fill(x-2,dy-1,x+3,dy+2,border); gui.fill(x-1,dy,x+2,dy+1,ink);
+        }
+    }
+
+    private record Badge(int x,int y,int width,int height) {
+        boolean overlaps(Badge b) { return x<b.x+b.width && x+width>b.x && y<b.y+b.height && y+height>b.y; }
+    }
+
+    static Vec3 visibleRoutePoint(Minecraft mc,BlockPos p) {
+        var eye=mc.gameRenderer.mainCamera().position(); var point=Vec3.atCenterOf(p).add(0,.52,0);
+        var ndc=project(mc,point); if(ndc==null || !VisibleWater.loaded(mc.level,eye,point)) return null;
+        var hit=mc.level.clip(new net.minecraft.world.level.ClipContext(eye,point,
+                net.minecraft.world.level.ClipContext.Block.VISUAL,net.minecraft.world.level.ClipContext.Fluid.NONE,mc.player));
+        return hit.getType()==net.minecraft.world.phys.HitResult.Type.BLOCK && !hit.getBlockPos().equals(p)?null:ndc;
+    }
+
+    /** Keep order legible through transparent water, not through an opaque wall. */
+    private static void routeBadges(Minecraft mc,GuiGraphicsExtractor gui,DrainRoute.Result r) {
+        var markers=RouteDisplay.marked(r,SpongePlanner.SETTINGS.showRoute);
+        var placed=new ArrayList<Badge>(markers.size());
+        int a=SpongePlanner.SETTINGS.opacity*255/100;
+        for(int i=0;i<markers.size();i++) {
+            var ndc=visibleRoutePoint(mc,markers.get(i).spot().pos()); if(ndc==null) continue;
+            String number=Integer.toString(i+1); int w=mc.font.width(number)+4,h=mc.font.lineHeight+2;
+            int x=(int)Math.round((ndc.x+1)*gui.guiWidth()*.5)-w/2;
+            int y=(int)Math.round((1-ndc.y)*gui.guiHeight()*.5)-h-3;
+            var b=new Badge(x,y,w,h);
+            if(x<0 || y<0 || x+w>gui.guiWidth() || y+h>gui.guiHeight() || placed.stream().anyMatch(b::overlaps)) continue;
+            placed.add(b);
+            int ink=i==0?GOLD:CHALK;
+            gui.fill(x,y,x+w,y+h,color(0x171b1b,a));
+            gui.fill(x,y,x+w,y+1,color(ink,a));
+            gui.text(mc.font,number,x+2,y+2,color(ink,a),false);
         }
     }
 

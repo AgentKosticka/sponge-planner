@@ -9,7 +9,7 @@ import java.util.concurrent.CancellationException;
 
 /** Works on an immutable survey. This class never calls into a level. */
 final class DrainRoute {
-    static final int MAX_STEPS = 8, MAX_SPOTS = 56;
+    static final int MAX_SPOTS = 56, MAX_STEPS = MAX_SPOTS;
     static final Direction[] SIDES = Direction.values();
 
     record Spot(BlockPos pos, BlockPos support, Vec3 hit, boolean inReach) {
@@ -36,7 +36,9 @@ final class DrainRoute {
         boolean refill = false;
         boolean open = !Collections.disjoint(pocket, map.open());
         // A later click can occur after water has flowed back. Its outline is a route, not a promise.
-        for (int i = 0; i < MAX_STEPS && !remaining.isEmpty(); i++) {
+        // Each candidate is used only once. Continue through the bounded sample instead
+        // of stopping after eight placements and leaving a nearly finished room uncounted.
+        for (int i = 0; i < Math.min(MAX_STEPS,placements.size()) && !remaining.isEmpty(); i++) {
             Step best = null;
             for (var spot : placements) {
                 interrupted();

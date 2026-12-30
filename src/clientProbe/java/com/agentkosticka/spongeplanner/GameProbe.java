@@ -31,12 +31,14 @@ import java.util.Map;
 public final class GameProbe implements ClientModInitializer {
     static int marks, waterMarks, observedAlpha;
     public static boolean countsVisible, areaHintVisible;
+    public static String areaSpongeLabel;
     public static String aimHint;
     Object lastObstructedScan;
     int freshScans;
     boolean restoring;
     volatile BlockState original;
     final AreaGameProbe area = Boolean.getBoolean("sponge.areaProbe") ? new AreaGameProbe() : null;
+    final RouteGameProbe route=Boolean.getBoolean("sponge.routeProbe")?new RouteGameProbe():null;
     boolean started;
     int tick, hidden, handPhase, settledPasses;
     BlockPos winner;
@@ -79,6 +81,7 @@ public final class GameProbe implements ClientModInitializer {
         if (!started || mc.player == null || mc.level == null || mc.gui.screen() != null) return;
         var server = mc.getSingleplayerServer();
         require(server != null, "probe may run only in its own integrated world");
+        if(route!=null) { route.update(mc); return; }
         if (area != null) { area.update(mc); return; }
         tick++;
         if (tick == 30) {

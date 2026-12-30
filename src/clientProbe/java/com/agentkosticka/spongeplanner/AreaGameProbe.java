@@ -160,6 +160,7 @@ final class AreaGameProbe {
             mc.options.keyShift.setDown(false);
             if (!AreaPlanner.hasDivider()) throw new AssertionError("Sneak + area key lost its visible divider");
             if (r==null || r.modeled()==null) return;
+            if(!SpongePlanner.text(RouteDisplay.countKey(r,AreaPlanner.remembered()),r.steps().size()).getString().equals(GameProbe.areaSpongeLabel)) return;
             require(AreaPlanner.surveyCount()==stableSurveys,"virtual divider or a display setting restarted the actual survey");
             if (!checkedSettings) {
                 var menu=(me.shedaniel.clothconfig2.gui.AbstractConfigScreen)new Menu().getModConfigScreenFactory().create(new net.minecraft.client.gui.screens.PauseScreen(true));
@@ -254,6 +255,8 @@ final class AreaGameProbe {
                 } catch(Throwable t) { error=t; }
             });
         } else if (phase==6 && manual && r!=null && r.pocket().isEmpty()) {
+            if(!SpongePlanner.text(RouteDisplay.countKey(r,AreaPlanner.remembered()),0).getString().equals(GameProbe.areaSpongeLabel)) return;
+            System.out.println("AREA SPONGES: actual visible count reached zero after manual placement");
             System.out.printf("AREA MANUAL: real use drained room (%d predicted), far room preserved, plan refreshed to zero%n",expectedCount);
             click(SpongePlanner.areaKey); phase=7; changed=tick;
         } else if (phase==7 && !AreaPlanner.selected() && flowed) {
@@ -283,10 +286,12 @@ final class AreaGameProbe {
                 require(AreaOverlay.navigation(mc,new DrainRoute.Spot(frontFar,frontFar.below(),false)).equals("area.move"),
                         "no move-closer instruction after facing the unreachable target");
                 require(front.equals(AreaOverlay.visibleWallMark(mc,List.of(behind,front))),"near offscreen wall swallowed farther visible mark");
+                require(AreaOverlay.visibleRoutePoint(mc,front)!=null && AreaOverlay.visibleRoutePoint(mc,behind)==null,"route badge ignored current field of view");
                 server.execute(()->server.getPlayerList().getPlayer(id).level().setBlockAndUpdate(markBase.east(2).above(),Blocks.STONE.defaultBlockState()));
                 phase=9; changed=tick;
             } else if(phase==9 && mc.level.getBlockState(markBase.east(2).above()).is(Blocks.STONE)) {
                 require(AreaOverlay.visibleWallMark(mc,List.of(behind,front))==null,"reticle drew through solid obstruction");
+                require(AreaOverlay.visibleRoutePoint(mc,front)==null,"route number showed through an opaque block");
                 System.out.println("AREA RETICLE: nearer offscreen cell skipped, solid occluder hides the farther mark");
                 System.out.println("SPONGE PROBE PASS: area detection, planned inlet wall, manual real sponge, progress and clear");
                 phase=10; mc.stop();

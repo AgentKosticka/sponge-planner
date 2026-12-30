@@ -58,6 +58,9 @@ final class AreaPlanner {
 
     static boolean selected() { return selected != null; }
     static DrainRoute.Result result() { return selected == null || !selected.visible ? null : selected.display; }
+    static DrainRoute.Result constructionForecast() {
+        return selected==null || selected.guide==null || selected.display==null || selected.display.modeled()==null ? null : selected.display;
+    }
     static boolean hasDivider() { return selected != null && selected.divider != null; }
     static boolean distant() { return selected!=null && selected.distant; }
     static boolean unavailable() { return selected!=null && selected.unavailable; }

@@ -4,7 +4,8 @@
   "compatibilityLevel": "JAVA_25",
   "client": [
     "GizmoProbe",
-    "HudProbe"
+    "HudProbe",
+    "RouteFrameProbe"
   ],
   "injectors": {
     "defaultRequire": 1
