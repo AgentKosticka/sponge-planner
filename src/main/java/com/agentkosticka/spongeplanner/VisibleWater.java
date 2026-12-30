@@ -77,6 +77,8 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
     // Called only after a real support-face ray has exposed that block.
     WaterObservation observeSupport(BlockPos p) { return record(p); }
     WaterObservation observation(BlockPos p) { apply(p); return seen.get(p); }
+    WaterObservation sampled(BlockPos p) { return seen.get(p); }
+    Map<BlockPos,WaterObservation> observedSnapshot() { return Map.copyOf(seen); }
     boolean wasRemembered(BlockPos p) { return remembered.contains(p); }
     Set<BlockPos> remembered() { return remembered; }
     Drainage.Data drainage(boolean renewal) {

@@ -41,7 +41,8 @@ public final class GameProbe implements ClientModInitializer {
     final DrainageGameProbe drainage=Boolean.getBoolean("sponge.drainageProbe")?new DrainageGameProbe():null;
     final RouteGameProbe route=Boolean.getBoolean("sponge.routeProbe")?new RouteGameProbe():null;
     final HudEditorGameProbe hudEditor=Boolean.getBoolean("sponge.hudProbe")?new HudEditorGameProbe():null;
-    boolean started;
+    boolean started, hintWithoutTarget;
+    int skyHintTicks;
     int tick, hidden, handPhase, settledPasses;
     BlockPos winner;
     SpongeSearch.Plan lastPlan;
@@ -115,6 +116,15 @@ public final class GameProbe implements ClientModInitializer {
             });
         }
         if (focus == null) { require(tick < 180, "world setup did not finish"); return; }
+        if(!hintWithoutTarget && mc.player.getMainHandItem().is(Items.SPONGE)) {
+            mc.player.setXRot(-90);
+            if(++skyHintTicks<=3) { areaHintVisible=false; return; }
+            if(!areaHintVisible) { require(skyHintTicks<50,"survey key missing while looking into sky"); return; }
+            require(!AreaPlanner.selected() && SpongePlanner.current()==null,"sky fixture unexpectedly had a sponge forecast");
+            hintWithoutTarget=true;
+            System.out.println("SPONGE HUD PASS: bound survey shortcut visible with no water or block target");
+            return;
+        }
         Vec3 aim = Vec3.atCenterOf(focus).add(0, .499, 0).subtract(mc.player.getEyePosition());
         mc.player.setYRot((float)Math.toDegrees(Math.atan2(-aim.x, aim.z)));
         mc.player.setXRot((float)-Math.toDegrees(Math.atan2(aim.y, Math.hypot(aim.x, aim.z))));
@@ -133,8 +143,8 @@ public final class GameProbe implements ClientModInitializer {
             require(mc.hitResult instanceof net.minecraft.world.phys.BlockHitResult currentHit && currentHit.getBlockPos().equals(focus), "test crosshair missed the rim");
             hidden = tick;
             require(observedAlpha == 65 * 255 / 100, "renderer ignored opacity from Cloth");
-            require(SpongePlanner.suggestingNearby() && aimHint != null && aimHint.contains("left") && countsVisible,
-                    "nearby recommendation must visibly point left toward the pool: " + aimHint);
+            require(SpongePlanner.suggestingNearby() && "Better placement found".equals(aimHint) && countsVisible,
+                    "nearby recommendation must show its neutral label and drain count: " + aimHint);
             net.minecraft.client.Screenshot.grab(mc, false);
             System.out.printf("SPONGE RENDER PASS: %d water cells, %d placement and %d water draws, '%s'%n", result.absorbed().size(), marks, waterMarks, aimHint);
             var id = mc.player.getUUID();

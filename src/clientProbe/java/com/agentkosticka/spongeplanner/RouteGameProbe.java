@@ -16,6 +16,7 @@ import java.util.*;
 /** Real connected multi-site pool; observes submitted world markers and drawn HUD text. */
 public final class RouteGameProbe {
     private static final boolean ENABLED=Boolean.getBoolean("sponge.routeProbe");
+    private static final int HALF=Integer.getInteger("sponge.poolHalf",9);
     private static final int GOLD=0xffda63, CHALK=0xe9ece3;
     private static final Map<BlockPos,Integer> marks=new LinkedHashMap<>();
     private static String label;
@@ -40,7 +41,7 @@ public final class RouteGameProbe {
         mc.player.setXRot((float)-Math.toDegrees(Math.atan2(a.y,Math.hypot(a.x,a.z))));
     }
     private static void screenshot(Minecraft mc,String name) { Screenshot.grab(mc.gameDirectory,name+".png",mc.gameRenderer.mainRenderTarget(),1,msg->{}); }
-    private static String expectedLabel(DrainRoute.Result r) { return SpongePlanner.text(RouteDisplay.countKey(r,AreaPlanner.remembered()),r.steps().size()).getString(); }
+    private static String expectedLabel(DrainRoute.Result r) { return SpongePlanner.text(RouteDisplay.countKey(r,AreaPlanner.remembered()||AreaPlanner.projected()||AreaPlanner.refreshing()),r.steps().size()).getString(); }
     private static boolean matches(DrainRoute.Result r,boolean later,int opacity) {
         Set<BlockPos> expected=new HashSet<>(); int alpha=opacity*255/100;
         for(var step:RouteDisplay.marked(r,later)) expected.add(step.spot().pos());
@@ -60,8 +61,8 @@ public final class RouteGameProbe {
             try {
                 var sp=server.getPlayerList().getPlayer(id); var level=sp.level();
                 var o=new BlockPos(Integer.getInteger("sponge.fixtureX",-8),sp.blockPosition().getY()+24,Integer.getInteger("sponge.fixtureZ",0));
-                for(int x=-10;x<=10;x++)for(int z=-10;z<=10;z++) {
-                    var p=o.offset(x,0,z); boolean rim=Math.abs(x)==10||Math.abs(z)==10;
+                for(int x=-HALF-1;x<=HALF+1;x++)for(int z=-HALF-1;z<=HALF+1;z++) {
+                    var p=o.offset(x,0,z); boolean rim=Math.abs(x)==HALF+1||Math.abs(z)==HALF+1;
                     level.setBlock(p.below(),Blocks.PRISMARINE_BRICKS.defaultBlockState(),2);
                     level.setBlock(p,(rim?Blocks.DARK_PRISMARINE:Blocks.WATER).defaultBlockState(),2);
                 }
@@ -77,10 +78,12 @@ public final class RouteGameProbe {
             if(Math.abs(mc.player.getY()-(origin.getY()+13))>.25) {
                 if(tick%12==0) server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(origin.getX()+.5,origin.getY()+13,origin.getZ()+.5));return;
             }
+            if(HALF>9) { SpongePlanner.SETTINGS.areaRadius=24;mc.options.fov().set(100); }
             aim(mc,Vec3.atCenterOf(origin));
             if(tick>50 && mc.player.getMainHandItem().is(Items.SPONGE) && AreaPlanner.showSelectHint()) { click(SpongePlanner.areaKey); phase=1; changed=tick; }
         } else if(phase==1 && r!=null) {
-            require(r.pocket().size()>=340,"big pool survey incomplete: "+r.pocket().size());
+            require(r.pocket().size()>=(2*HALF+1)*(2*HALF+1)-21,"big pool survey incomplete: "+r.pocket().size());
+            System.out.printf("ROUTE SURVEY: %d cells, %d steps, %d unplanned, %d ticks, %d full surveys%n",r.pocket().size(),r.steps().size(),r.unplanned(),tick-changed,AreaPlanner.surveyCount());
             require(r.steps().size()>=4,"route has fewer than four sites: "+r.steps().size());
             locked=r; surveyCount=AreaPlanner.surveyCount(); oldCount=r.steps().size(); first=r.steps().getFirst().spot().pos();
             server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(origin.getX()+.5,origin.getY()+21,origin.getZ()+.5));
@@ -113,19 +116,60 @@ public final class RouteGameProbe {
             if(tick>changed+5 && AreaPlanner.aimingAtNext(mc,first)) { click(mc.options.keyUse);phase=6;changed=tick; }
         } else if(phase==6) {
             if(tick%3==0) server.execute(()->placed=server.getPlayerList().getPlayer(id).level().getBlockState(first).is(Blocks.WET_SPONGE));
-            if(placed && r!=null && r!=locked && AreaPlanner.surveyCount()>surveyCount && !r.steps().isEmpty()) {
-                require(r.steps().stream().noneMatch(step->step.spot().pos().equals(first)),"old occupied sponge remains in plan");
+            if(placed && r!=null && r!=locked && AreaPlanner.surveyCount()==surveyCount && !r.steps().isEmpty()) {
+                require(r.steps().equals(locked.steps().subList(1,locked.steps().size())),"planned click changed or reranked the remaining order");
                 server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(origin.getX()+.5,origin.getY()+21,origin.getZ()+.5));
                 phase=7;changed=tick;goodFrames=0;
             }
         } else if(phase==7 && r!=null && !r.steps().isEmpty()) {
             aim(mc,Vec3.atCenterOf(origin));
-            if(tick>changed+20 && matches(r,true,70) && ++goodFrames>=6) {
+            require(AreaPlanner.surveyCount()==surveyCount,"expected refill/decay triggered a survey");
+            if(tick>changed+60 && matches(r,true,70) && ++goodFrames>=6) {
                 require(!marks.containsKey(first),"clicked sponge still marked");
                 System.out.printf("ROUTE AFTER: real sponge placed; old first gone; %d new spots from %d initial; HUD %s%n",marks.size(),oldCount,label);
                 screenshot(mc,"04-after-sponge");
-                System.out.println("SPONGE PROBE PASS: all route sites and count, next-only, opacity, pinned view, real replan");
-                phase=8;mc.stop();
+                var next=r.steps().getFirst().spot();locked=r;first=next.pos();placed=false;
+                server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(next.pos().getX()+.5,next.pos().getY()+2,next.pos().getZ()+.5));
+                phase=8;changed=tick;
+            }
+        } else if(phase==8 && r==locked) {
+            aim(mc,r.steps().getFirst().spot().hit());
+            if(tick>changed+8&&AreaPlanner.aimingAtNext(mc,first)){click(mc.options.keyUse);phase=9;changed=tick;}
+        } else if(phase==9) {
+            require(AreaPlanner.surveyCount()==surveyCount,"second expected placement triggered a survey");
+            if(r!=null&&r!=locked) {
+                require(r.steps().equals(locked.steps().subList(1,locked.steps().size())),"second expected placement unnecessarily replanned");
+                locked=r;phase=10;changed=tick;
+            }
+        } else if(phase==10) {
+            require(r==locked&&AreaPlanner.surveyCount()==surveyCount,"ordinary post-placement water ticks changed the route");
+            if(tick>changed+85) {
+                // A genuinely unexpected new solid inside the pinned body invalidates once.
+                var p=r.pocket().stream().filter(w->!w.equals(first)&&!w.equals(r.steps().getFirst().spot().pos())).min(Comparator.comparingDouble(origin::distSqr)).orElseThrow();
+                server.execute(()->{var sp=server.getPlayerList().getPlayer(id);sp.teleportTo(p.getX()+.5,p.getY()+12,p.getZ()+.5);sp.level().setBlockAndUpdate(p,Blocks.STONE.defaultBlockState());});
+                phase=11;changed=tick;
+            }
+        } else if(phase==11) {
+            require(r!=null,"refresh blanked live route");
+            require(AreaPlanner.surveyCount()<=surveyCount+1,"unexpected edit repeatedly restarted surveying");
+            if(AreaPlanner.surveyCount()==surveyCount+1&&!AreaPlanner.refreshing()&&r!=locked&&tick>changed+40) {
+                System.out.println("ROUTE EDIT: exactly one rescan for an unexpected solid block; stable HUD");
+                screenshot(mc,"05-unexpected-block-refresh");
+                locked=r;surveyCount=AreaPlanner.surveyCount();
+                first=r.pocket().stream().filter(w->!w.equals(r.steps().isEmpty()?origin:r.steps().getFirst().spot().pos())&&mc.level.getBlockState(w).is(Blocks.WATER))
+                        .min(Comparator.comparingDouble(origin::distSqr)).orElseThrow();
+                server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(first.getX()+.5,first.getY()+2,first.getZ()+.5));
+                phase=12;changed=tick;
+            }
+        } else if(phase==12) {
+            aim(mc,Vec3.atCenterOf(first.below()).add(0,.499,0));
+            if(tick>changed+8&&AreaPlanner.aimingAtNext(mc,first)){click(mc.options.keyUse);phase=13;changed=tick;}
+        } else if(phase==13) {
+            require(r!=null,"wrong placement blanked route");
+            require(AreaPlanner.surveyCount()<=surveyCount+1,"wrong sponge repeatedly resurveyed");
+            if(AreaPlanner.surveyCount()==surveyCount+1&&!AreaPlanner.refreshing()&&r!=locked&&tick>changed+40) {
+                System.out.println("SPONGE PROBE PASS: two manual planned sponge placements, preserved order through water ticks, one resurvey each for unexpected block and wrong sponge, stable HUD");
+                screenshot(mc,"06-wrong-sponge-refresh");mc.stop();phase=14;
             }
         }
     }

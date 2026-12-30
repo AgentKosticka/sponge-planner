@@ -174,7 +174,7 @@ public final class DrainageGameProbe {
         }else if(phase==3&&r==pinned) {
             aim(mc,r.steps().getFirst().spot().hit());if(tick>changed+8&&AreaPlanner.aimingAtNext(mc,target)){click(mc.options.keyUse);phase=4;changed=tick;}
         }else if(phase==4&&clicked&&settled&&r!=null&&r.steps().isEmpty()) {
-            require(AreaPlanner.surveyCount()>surveys,"actual water change never re-surveyed");
+            require(AreaPlanner.surveyCount()==surveys,"expected source drainage triggered a full survey");
             System.out.println("SPONGE PROBE PASS: source-aware vanilla drainage, renewal on/off, waterlogged, stable route and fractional badges");mc.stop();phase=5;
         }
     }

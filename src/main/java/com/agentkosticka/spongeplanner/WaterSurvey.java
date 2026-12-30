@@ -9,7 +9,7 @@ import java.util.function.Predicate;
 
 /** Tracks one selected water area as drainage opens dry gaps between its remaining pools. */
 final class WaterSurvey {
-    static final int CAP = 768;
+    static final int CAP = 2048;
     private static final Direction[] SIDES = Direction.values();
 
     record MapView(BlockPos seed, Set<BlockPos> water, Map<BlockPos, SpongeSearch.Cell> cells,

@@ -18,7 +18,7 @@ final class HudEditScreen extends Screen {
             new HudPanel.Row(SpongePlanner.text("area.header",165),0x7ad8d2),
             new HudPanel.Row(SpongePlanner.text("area.sponges_needed",3),0xe9ece3),
             new HudPanel.Row(SpongePlanner.text("area.sources_flows",128,37),0xe9ece3),
-            new HudPanel.Row(SpongePlanner.text("area.move").copy().append(" · ").append(SpongePlanner.text("area.count",57)),0xffda63),
+            new HudPanel.Row(SpongePlanner.text("area.next_drain",57),0xffda63),
             new HudPanel.Row(SpongePlanner.text("area.clear",SpongePlanner.areaKey.getTranslatedKeyMessage()),0xb9cfc5)); }
 
     HudEditScreen(Screen parent) {

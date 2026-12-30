@@ -126,49 +126,20 @@ final class AreaOverlay {
         var guide=AreaPlanner.construction();
         if (!s.showLabel || s.opacity==0 || guide==null && !SpongePlanner.active(mc)) return;
         var r = AreaPlanner.result();
-        var rows = new ArrayList<Row>();
+        List<Row> rows;
         Component key = SpongePlanner.areaKey.getTranslatedKeyMessage();
         if (guide!=null) {
+            rows=new ArrayList<>();
             rows.add(row(AMBER,"area.building"));
             var forecast=AreaPlanner.constructionForecast();
             if(forecast!=null) rows.add(row(CHALK,"area.sponges_after_wall",forecast.steps().size()));
-            if (!guide.unfinished().isEmpty()) rows.add(row(CHALK,"area.wall_left",guide.unfinished().size()));
-            if (guide.unseen()>0) rows.add(row(MINT,"area.wall_hidden",guide.unseen()));
-            if (guide.unfinished().isEmpty() && guide.unseen()==0) rows.add(row(CHALK,"area.wall_done"));
-            rows.add(clearRow(key));
-        } else if (r == null) {
-            rows.add(row(SEA,AreaPlanner.distant()?"area.distant":AreaPlanner.unavailable()?"area.unavailable":"area.scanning"));
-            rows.add(clearRow(key));
+            if(!guide.unfinished().isEmpty()) rows.add(row(CHALK,"area.wall_left",guide.unfinished().size()));
+            if(guide.unseen()>0) rows.add(row(MINT,"area.wall_hidden",guide.unseen()));
+            if(guide.unfinished().isEmpty()&&guide.unseen()==0) rows.add(row(CHALK,"area.wall_done"));
+            rows.add(HudFeedback.clearRow(key,AreaPlanner.keyReady()));
         } else {
-            boolean trial = r.modeled()!=null;
-            if(!trial && r.pockets()>1) rows.add(row(SEA,"area.pockets",r.pockets(),r.pocket().size()));
-            else rows.add(row(trial?AMBER:SEA,trial?"area.hypothetical":"area.header",r.pocket().size()));
-            rows.add(row(CHALK,RouteDisplay.countKey(r,AreaPlanner.remembered()),r.steps().size()));
-            if(r.drainage()!=null) rows.add(row(CHALK,"area.sources_flows",r.drainage().sources(),r.drainage().flowing()));
-            if (trial) rows.add(row(AMBER,r.modeled().blocks().size()==1?"area.wall_one":"area.wall",r.modeled().blocks().size()));
-            if (r.pocket().isEmpty()) rows.add(row(CHALK,r.partial()?"area.lost":"area.dry"));
-            else if (r.steps().isEmpty()) {
-                if(r.drainage()!=null && r.drainage().sources()==0)
-                    rows.add(row(r.unplanned()==0?CHALK:AMBER,r.unplanned()==0?"area.natural_only":"area.source_unknown"));
-                else if(r.drainage()!=null&&r.drainage().natural()>0) rows.add(row(AMBER,"area.wait_flow"));
-                else rows.add(row(AMBER,"area.reposition"));
-            }
-            else {
-                var next = r.steps().getFirst();
-                String action=trial?"area.after":navigation(mc,next.spot());
-                rows.add(new Row(SpongePlanner.text(action).copy().append(" · ").append(SpongePlanner.text("area.count",next.totalDry())),GOLD));
-                if(!next.settling().isEmpty())rows.add(row(CHALK,"area.settling",next.settling().size()));
-            }
-            if(r.unplanned()>0) rows.add(row(AMBER,"area.uncovered",r.unplanned()));
-            if (r.open()) rows.add(row(AMBER,"area.open"));
-            if(AreaPlanner.remembered()) rows.add(row(AMBER,"area.remembered"));
-            else if (!r.open() && r.partial()) rows.add(row(AMBER,"partial"));
-            if(r.refill()) rows.add(row(AMBER,r.drainage()!=null&&r.drainage().renewalRisk()?"area.renewal_risk":"area.refill_notice"));
-            if (AreaPlanner.keyReady() && (r.modeled()!=null || s.showDivider && r.suggestion()!=null)) {
-                var combination = mc.options.keyShift.getTranslatedKeyMessage().copy().append("+").append(key);
-                rows.add(r.modeled()!=null ? row(MINT,"area.live",combination) :
-                        row(MINT,"area.try_divider",combination,r.suggestion().blocks().size()));
-            } else rows.add(clearRow(key));
+            rows=HudFeedback.areaRows(r,AreaPlanner.remembered(),AreaPlanner.refreshing(),AreaPlanner.settling(),
+                    AreaPlanner.projected(),AreaPlanner.distant(),AreaPlanner.unavailable(),s.showDivider,key,mc.options.keyShift.getTranslatedKeyMessage(),AreaPlanner.keyReady());
         }
         // A small screen-space reticle stays legible through transparent water. Ray-check
         // the intended surface each frame; never put the reticle over a solid obstruction.
@@ -187,20 +158,6 @@ final class AreaOverlay {
         }
         if(guide==null && r!=null) routeBadges(mc,gui,r);
         panel(mc,gui,rows);
-    }
-
-    static String navigation(Minecraft mc,DrainRoute.Spot spot) {
-        var aim=AreaPlanner.aimStatus(mc,spot.pos());
-        if (aim==AreaPlanner.Aim.SNEAK) return "area.sneak";
-        if (aim==AreaPlanner.Aim.READY) return "area.aimed";
-        var camera=mc.gameRenderer.mainCamera();
-        var dir=spot.hit().subtract(camera.position()).toVector3f();
-        if (dir.dot(camera.forwardVector())<0) return "area.turn";
-        String towards=Overlay.aimKey(-dir.dot(camera.leftVector()),dir.dot(camera.upVector()));
-        if (project(mc,spot.hit())==null) return towards;
-        if (!mc.player.isWithinBlockInteractionRange(spot.pos(),0) || mc.player.getEyePosition().distanceToSqr(spot.hit())
-                >Math.pow(mc.player.blockInteractionRange(),2)+1e-5) return "area.move";
-        return towards;
     }
 
     static BlockPos visibleWallMark(Minecraft mc,java.util.Collection<BlockPos> wall) {
@@ -271,10 +228,6 @@ final class AreaOverlay {
                 gui.text(mc.font,number,2,2,color(ink,a),false);
             } finally { pose.popMatrix(); }
         }
-    }
-
-    private static Row clearRow(Component key) {
-        return AreaPlanner.keyReady()?row(MINT,"area.clear",key):row(MINT,"area.bind");
     }
 
     private static Row row(int c,String key,Object... values) { return new Row(SpongePlanner.text(key,values),c); }

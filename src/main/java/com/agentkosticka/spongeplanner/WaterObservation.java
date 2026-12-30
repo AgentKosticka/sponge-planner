@@ -31,6 +31,17 @@ record WaterObservation(BlockState state,SpongeSearch.Cell cell,float height,boo
         return new Drainage.Cell(water&&f.isSource(),water&&f.isFalling(),water?f.getAmount():0,state.isSolid(),fluidFaces);
     }
 
+    /** Water level, plant removal, and waterlogging are distinct from building. */
+    boolean fluidChange(WaterObservation old) {
+        if(old==null)return false;
+        if(state.is(Blocks.WATER) && old.state.is(Blocks.WATER))return true;
+        if(state.getBlock()==old.state.getBlock())
+            return (cell.absorbable()||old.cell.absorbable()) && fullBlock==old.fullBlock
+                    && fluidFaces==old.fluidFaces && outline.equals(old.outline);
+        return (cell.absorbable()||state.isAir()) && (old.cell.absorbable()||old.state.isAir())
+                && cell!=SpongeSearch.Cell.WATERLOGGED && old.cell!=SpongeSearch.Cell.WATERLOGGED;
+    }
+
     boolean sameMaterial(WaterObservation other) {
         return other!=null && state.getBlock()==other.state.getBlock() && cell==other.cell
                 && state.isSolid()==other.state.isSolid() && state.getFluidState().equals(other.state.getFluidState()) && height==other.height

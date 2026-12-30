@@ -41,6 +41,11 @@ final class AreaPlanner {
     private DrainRoute.Result display;
     private DrainRoute.Divider divider;
     private int refreshAt, dirtySince=-1, radius;
+    private int deltaAt, deltaStart=-1, settleUntil, verifyAt;
+    private boolean projected;
+    private final Map<BlockPos,Delta> deltas=new LinkedHashMap<>();
+    private final Set<BlockPos> expectedDry=new LinkedHashSet<>(), allowedRefill=new LinkedHashSet<>(), allowedRenewal=new LinkedHashSet<>();
+    private record Delta(WaterObservation before,WaterObservation after) {}
     private boolean renewal;
     private boolean needsSurvey=true, visible, distant, unavailable;
     private int recheckAt;
@@ -49,7 +54,7 @@ final class AreaPlanner {
     record WallGuide(Set<BlockPos> unfinished, int unseen) {}
     static WallGuide construction() { return selected==null?null:selected.guide; }
     private Snapshot last;
-    private record Snapshot(WaterSurvey.MapView map,List<DrainRoute.Spot> spots,Map<BlockPos,Float> heights,boolean remembered,Drainage.Data drainage) {}
+    private record Snapshot(WaterSurvey.MapView map,List<DrainRoute.Spot> spots,Map<BlockPos,Float> heights,boolean remembered,Drainage.Data drainage,Vec3 eye,Map<BlockPos,WaterObservation> observed) {}
     private record VerifiedSpot(DrainRoute.Spot spot,WaterObservation origin,WaterObservation support) {}
 
     private AreaPlanner(ClientLevel level, BlockPos anchor) {
@@ -67,6 +72,9 @@ final class AreaPlanner {
     static boolean unavailable() { return selected!=null && selected.unavailable; }
     static boolean remembered() { return selected!=null && (selected.changes.hasUnverified()
             || selected.last!=null && selected.last.remembered()); }
+    static boolean refreshing() { return selected!=null && selected.display!=null && (selected.needsSurvey||selected.capture!=null||selected.pending!=null); }
+    static boolean settling() { return selected!=null && selected.projected && clock<selected.settleUntil; }
+    static boolean projected() { return selected!=null && selected.projected; }
     static int surveyCount() { return selected==null?0:selected.surveys; }
 
     static void blockChanged(ClientLevel level,BlockPos pos) {
@@ -102,23 +110,30 @@ final class AreaPlanner {
     }
 
     private void requestSurvey(boolean debounce) {
-        cancel(); display=null; needsSurvey=true;
+        // The last complete route stays on screen while the replacement is made.
+        // Do not cancel a running capture for every individual fluid update.
+        needsSurvey=true;
         if(!debounce) { dirtySince=-1; refreshAt=clock; return; }
         if(dirtySince<0) dirtySince=clock;
-        refreshAt=Math.min(clock+5,dirtySince+20);
+        refreshAt=Math.min(clock+30,dirtySince+160);
     }
 
     private void submit() {
         var snapshot=last; var virtual=divider;
         var drainage=snapshot.drainage().withRenewal(renewal);
-        pending=WORKER.submit(()->DrainRoute.plan(snapshot.map(),snapshot.spots(),snapshot.heights(),virtual,drainage));
+        pending=WORKER.submit(()->{
+            var ordered=new LinkedHashSet<>(DrainRoute.sample(snapshot.spots(),snapshot.eye(),snapshot.map().seed(),snapshot.map().water(),drainage.sources()));
+            ordered.addAll(snapshot.spots());
+            return DrainRoute.plan(snapshot.map(),List.copyOf(ordered),snapshot.heights(),virtual,drainage);
+        });
     }
 
     private void replan() {
         // Trying a divider only changes the route, never the identity of the selected body.
+        if(projected){ requestSurvey(false); return; }
         if(needsSurvey || capture!=null || last==null) return;
         if(pending!=null) pending.cancel(true);
-        display=null; submit();
+        projected=false; clearExpected(); submit();
     }
 
     static boolean update(Minecraft mc) {
@@ -144,10 +159,7 @@ final class AreaPlanner {
             }
         }
         if (selected==null) {
-            if (!active || used || !keyReady || !SpongePlanner.SETTINGS.showLabel) { selectHint=false; hintLevel=null; }
-            else if (mc.level!=hintLevel || clock>=checkHintAt) {
-                hintLevel=mc.level; checkHintAt=clock+5; selectHint=aimAtWater(mc)!=null;
-            }
+            selectHint=active && SpongePlanner.SETTINGS.showLabel;
             return false;
         }
         selectHint=false; hintLevel=null;
@@ -209,21 +221,50 @@ final class AreaPlanner {
     }
 
     private void advance(Minecraft mc) {
-        // A quiet pinned room does no block-state reads, no survey rays, no search and no worker
-        // submissions. Only writes to cells observed by this survey enter the journal.
+        // A material change journal is not a new scan. First sample only changed,
+        // visible cells; then match a confirmed wet sponge against the pinned step.
         if(changes.pending() && clock>=recheckAt) {
             Vec3 now=mc.player.getEyePosition();
-            boolean dirty=changes.advance(96,System.nanoTime()+1_300_000,p->VisibleWater.chunkLoaded(mc.level,p)?mc.level.getBlockState(p):null,
+            if(display!=null&&!display.steps().isEmpty()) changes.prioritize(display.steps().getFirst().spot().pos());
+            changes.advance(128,System.nanoTime()+1_800_000,p->VisibleWater.chunkLoaded(mc.level,p)?mc.level.getBlockState(p):null,
                     p->VisibleWater.canSee(mc.level,mc.player,now,p),(p,state)-> {
                         var actual=WaterObservation.seen(level,p,state); var previous=knowledge.put(p,actual);
-                        return !actual.sameMaterial(previous);
+                        if(!actual.sameMaterial(previous)) {
+                            deltas.merge(p,new Delta(previous,actual),(a,b)->new Delta(a.before(),b.after()));
+                            if(deltaStart<0)deltaStart=clock;
+                            deltaAt=clock;
+                        }
+                        return false;
                     });
-            recheckAt=clock+3;
+            recheckAt=clock+2;
+        }
+        consumePlacement();
+        // Let the server's block/section packets coalesce before deciding an edit was
+        // unexpected. A dry client-predicted sponge isn't a confirmed placement.
+        if(!deltas.isEmpty() && (clock>=deltaAt+7||clock>=deltaStart+24)) {
+            boolean dirty=false;
+            for(var entry:deltas.entrySet()) {
+                var p=entry.getKey();var d=entry.getValue();
+                if(d.after().sameMaterial(d.before()))continue;
+                // Changes already incorporated by the in-progress survey do not
+                // invalidate its snapshot. A not-yet-read cell will use the latest
+                // visible observation when it is reached.
+                if(capture!=null) {
+                    var sampled=capture.visible.sampled(p);
+                    if(sampled==null||d.after().sameMaterial(sampled))continue;
+                } else if(pending!=null&&last!=null&&d.after().sameMaterial(last.observed().get(p)))continue;
+                if(!accept(p,d)) {
+                    dirty=true;
+                    if(Boolean.getBoolean("sponge.traceRoute"))System.out.println("SPONGE DIRTY "+clock+" "+p+" "+(d.before()==null?"unknown":d.before().state())+" -> "+d.after().state()+" dry="+expectedDry.contains(p)+" refill="+allowedRefill.contains(p)+" renewal="+allowedRenewal.contains(p)+" original="+memory.contains(p));
+                }
+            }
+            deltas.clear();deltaStart=-1;
             if(dirty) requestSurvey(true);
         }
+        verifySettled(mc);
         if (pending != null && pending.isDone()) {
             try {
-                display = pending.get();
+                display = pending.get(); projected=false; clearExpected();
                 // A virtual divider isn't a new body of water. Maintain the actual survey,
                 // including the other side until a real solid partition separates it.
                 if (divider != null && display.modeled() == null) divider = null;
@@ -245,9 +286,9 @@ final class AreaPlanner {
             }
             pending=null;
         }
-        if (!needsSurvey || pending != null || clock < refreshAt) return;
+        if (pending != null || capture==null && (!needsSurvey || clock < refreshAt)) return;
         if (capture == null) {
-            dirtySince=-1;
+            dirtySince=-1; needsSurvey=false;
             var seeds=new ArrayList<>(memory); seeds.sort(Comparator.comparingDouble(anchor::distSqr));
             capture = new Capture(mc,anchor,seeds,mc.player.getEyePosition(),changes,knowledge,spots); surveys++;
         }
@@ -262,9 +303,84 @@ final class AreaPlanner {
             }
             spots=Map.copyOf(capture.valid);
             var drainage=capture.visible.drainage(renewal);
-            last=new Snapshot(map,capture.spots(drainage.sources()),Map.copyOf(capture.visible.heights()),remembered,drainage);
-            capture=null; needsSurvey=false; submit();
+            last=new Snapshot(map,capture.spots(),Map.copyOf(capture.visible.heights()),remembered,drainage,capture.eye,capture.visible.observedSnapshot());
+            capture=null; submit();
         }
+    }
+
+    private final Set<BlockPos> confirmedSponges=new HashSet<>();
+    private void clearExpected() {
+        expectedDry.clear();allowedRefill.clear();allowedRenewal.clear();confirmedSponges.clear();
+        settleUntil=0;verifyAt=0;
+    }
+
+    private void consumePlacement() {
+        if(display==null || display.modeled()!=null || display.steps().isEmpty() || needsSurvey || capture!=null || pending!=null)return;
+        var step=display.steps().getFirst();var pos=step.spot().pos();
+        var delta=deltas.get(pos);
+        if(delta==null || !delta.after().state().is(net.minecraft.world.level.block.Blocks.WET_SPONGE)
+                || delta.before()!=null && delta.before().state().is(net.minecraft.world.level.block.Blocks.WET_SPONGE))return;
+        confirmedSponges.add(pos);
+        var dry=new HashSet<>(step.drain().absorbed());dry.add(pos);dry.addAll(step.settling());
+        expectedDry.addAll(dry);
+        allowedRefill.removeAll(dry);allowedRenewal.removeAll(dry);
+        allowedRefill.addAll(step.refillCells());allowedRenewal.addAll(step.renewedCells());
+        expectedDry.removeAll(allowedRefill);expectedDry.removeAll(allowedRenewal);
+        settleUntil=clock+240; verifyAt=settleUntil;
+        display=DrainRoute.advance(display,last==null?Map.of():last.heights());
+        projected=true;
+    }
+
+    private boolean accept(BlockPos p,Delta d) {
+        var before=d.before();var after=d.after();
+        if(confirmedSponges.contains(p) && after.state().is(net.minecraft.world.level.block.Blocks.WET_SPONGE)) return true;
+        if(before==null || !after.fluidChange(before))return false;
+        // A flowing level changing strength by itself does not change the selected
+        // body or its source count. No reranking for routine water animation/ticks.
+        if(before.cell().absorbable() && after.cell().absorbable()
+                && before.drainage().source()==after.drainage().source() && before.cell()==after.cell()) return true;
+        if(!projected)return false;
+        if(expectedDry.contains(p) || allowedRefill.contains(p) || allowedRenewal.contains(p)) {
+            // An already forecast refill cell may turn back into a source on a
+            // renewal-enabled world, particularly when an earlier risky step has
+            // refilled before the next manual click. The estimate is provisional.
+            if(after.drainage().source() && !allowedRenewal.contains(p)
+                    && !(renewal && allowedRefill.contains(p)))return false;
+            if(after.cell().absorbable() && !allowedRefill.contains(p) && !allowedRenewal.contains(p)) {
+                // A predicted dry cell may carry weaker flow while decay completes.
+                return !after.drainage().source();
+            }
+            return true;
+        }
+        // Flow levels can spread through previously wet cells before disappearing.
+        // New sources, new wet frontier cells and manual terrain edits are not part
+        // of a completed step and must trigger fresh planning.
+        return memory.contains(p) && before.cell().absorbable() && !before.drainage().source()
+                && !after.drainage().source();
+    }
+
+    private void verifySettled(Minecraft mc) {
+        if(!projected || clock<verifyAt || clock<settleUntil || needsSurvey || capture!=null || pending!=null)return;
+        if(expectedDry.isEmpty() && (display!=null&&!display.steps().isEmpty() || allowedRefill.isEmpty() && allowedRenewal.isEmpty()))return;
+        var eye=mc.player.getEyePosition();int work=0;long until=System.nanoTime()+1_200_000;
+        // Inspect only the predicted effect cells; do not rediscover the pool.
+        // Keep unknown/occluded cells provisional rather than reading hidden state.
+        var candidates=new LinkedHashSet<>(expectedDry);
+        if(display!=null && display.steps().isEmpty()) { candidates.addAll(allowedRefill);candidates.addAll(allowedRenewal); }
+        for(var p:candidates) {
+            if(work++>=96||System.nanoTime()>until)break;
+            if(!VisibleWater.chunkLoaded(level,p)||!VisibleWater.canSee(level,mc.player,eye,p)) {
+                // Rotate unseen endpoints to the back so they cannot starve visible ones.
+                if(expectedDry.remove(p))expectedDry.add(p);
+                if(allowedRefill.remove(p))allowedRefill.add(p);
+                if(allowedRenewal.remove(p))allowedRenewal.add(p);
+                continue;
+            }
+            var state=level.getBlockState(p);
+            if(VisibleWater.classify(state).absorbable()) {if(Boolean.getBoolean("sponge.traceRoute"))System.out.println("SPONGE DIVERGED "+clock+" "+p+" "+state);requestSurvey(true);return;}
+            expectedDry.remove(p);allowedRefill.remove(p);allowedRenewal.remove(p);
+        }
+        verifyAt=clock+12;
     }
 
     private static final class Capture {
@@ -278,15 +394,15 @@ final class AreaPlanner {
                 SurveyChanges<net.minecraft.world.level.block.state.BlockState> changes,
                 Map<BlockPos,WaterObservation> knowledge,Map<BlockPos,VerifiedSpot> previousSpots) {
             this.eye = eye; this.previousSpots=previousSpots;
-            visible = new VisibleWater(mc.level, mc.player, eye, true,Map.copyOf(knowledge),(p,o)-> {
+            visible = new VisibleWater(mc.level, mc.player, eye, true,knowledge,(p,o)-> {
                 knowledge.put(p,o); changes.observe(p,o.state());
             },changes::frontier);
             survey = new WaterSurvey(anchor,SpongePlanner.SETTINGS.areaRadius,WaterSurvey.CAP,seeds,visible,visible::dryPassage);
         }
 
         boolean advance(Minecraft mc) {
-            long until = System.nanoTime()+1_300_000;
-            int left = 96;
+            long until = System.nanoTime()+2_300_000;
+            int left = 192;
             while (survey.result() == null && left > 0 && System.nanoTime() < until) {
                 left -= survey.advance(Math.min(left,4));
             }
@@ -314,9 +430,10 @@ final class AreaPlanner {
                 var origin=visible.observation(p);
                 if(origin==null || !origin.replaceable()) continue;
                 if(!visible.wasRemembered(p) && VisibleWater.chunkLoaded(mc.level,p)) {
-                    var candidate=spot(mc,eye,p);
+                    var candidate=Vec3.atCenterOf(p).distanceToSqr(eye)<=64?spot(mc,eye,p):null;
+                    if(candidate==null)candidate=knownSpot(mc,p,visible);
                     if(candidate!=null) {
-                        var support=visible.observeSupport(candidate.support());
+                        var support=visible.wasRemembered(candidate.support())?visible.observation(candidate.support()):visible.observeSupport(candidate.support());
                         // The support ray is live, but do not mix it with an older shape if
                         // a state transition happened since that block was first sampled.
                         if(support!=null && support.state()==mc.level.getBlockState(candidate.support())
@@ -336,10 +453,28 @@ final class AreaPlanner {
             return !checks.hasNext();
         }
 
-        List<DrainRoute.Spot> spots(Set<BlockPos> sources) {
-            var m=survey.result();
-            return DrainRoute.sample(valid.values().stream().map(VerifiedSpot::spot).toList(),eye,m.seed(),m.water(),sources);
+        List<DrainRoute.Spot> spots() {
+            return valid.values().stream().map(VerifiedSpot::spot).toList();
         }
+
+    }
+
+    /** A visible, known support face may be approached later. It does not have
+     * to be on the initial camera ray or already within interaction range. */
+    private static DrainRoute.Spot knownSpot(Minecraft mc,BlockPos p,VisibleWater visible) {
+        for(var side:SIDES) {
+            var support=p.relative(side);var o=visible.observation(support);
+            if(o==null||visible.wasRemembered(support)||o.outline().isEmpty())continue;
+            var toward=side.getOpposite();
+            for(var a:o.outline()) {
+                var b=a.move(support);
+                double extent=switch(toward.getAxis()) {case X->b.maxX-b.minX;case Y->b.maxY-b.minY;case Z->b.maxZ-b.minZ;};
+                var face=b.getCenter().relative(toward,Math.max(0,extent*.5-.001));
+                var hit=new BlockHitResult(face,toward,support,false);
+                if(p.equals(SpongePlanner.placement(mc,hit,false)))return new DrainRoute.Spot(p,support,face,false);
+            }
+        }
+        return null;
     }
 
     private static DrainRoute.Spot spot(Minecraft mc, Vec3 eye, BlockPos p) {

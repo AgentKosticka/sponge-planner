@@ -280,11 +280,6 @@ final class AreaGameProbe {
             var front=markBase.east(4).above(); var behind=markBase.west().above();
             aim(mc,Vec3.atCenterOf(front));
             if(tick>changed+10 && phase==8) {
-                var backFar=markBase.west(8).above(); var frontFar=markBase.east(8).above();
-                require(AreaOverlay.navigation(mc,new DrainRoute.Spot(backFar,backFar.below(),false)).equals("area.turn"),
-                        "unreachable target behind player only told them to walk closer");
-                require(AreaOverlay.navigation(mc,new DrainRoute.Spot(frontFar,frontFar.below(),false)).equals("area.move"),
-                        "no move-closer instruction after facing the unreachable target");
                 require(front.equals(AreaOverlay.visibleWallMark(mc,List.of(behind,front))),"near offscreen wall swallowed farther visible mark");
                 require(AreaOverlay.visibleRoutePoint(mc,front)!=null && AreaOverlay.visibleRoutePoint(mc,behind)==null,"route badge ignored current field of view");
                 server.execute(()->server.getPlayerList().getPlayer(id).level().setBlockAndUpdate(markBase.east(2).above(),Blocks.STONE.defaultBlockState()));

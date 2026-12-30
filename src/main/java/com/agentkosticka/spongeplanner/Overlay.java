@@ -2,7 +2,6 @@ package com.agentkosticka.spongeplanner;
 
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.network.chat.Component;
 import net.minecraft.client.renderer.culling.Frustum;
 import net.minecraft.client.renderer.extract.LevelExtractor;
 import net.minecraft.core.BlockPos;
@@ -46,42 +45,21 @@ public final class Overlay {
         if (!settings.showLabel || !SpongePlanner.active(mc)) return;
         int x=gui.guiWidth()/2,y=gui.guiHeight()/2+13;
         int alpha=Math.max(180,settings.opacity*255/100);
-        if (p==null || p.absorbed().isEmpty()) { surveyHint(mc,gui,x,y,alpha); return; }
-        Component hint = null;
-        if (SpongePlanner.suggestingNearby()) {
-            var camera = mc.gameRenderer.mainCamera();
-            var target = Vec3.atCenterOf(p.placement()).subtract(camera.position()).toVector3f();
-            hint = SpongePlanner.text(aimKey(-target.dot(camera.leftVector()), target.dot(camera.upVector())));
+        var key=SpongePlanner.areaKey.getTranslatedKeyMessage();
+        var rows=HudFeedback.spotRows(p,SpongePlanner.suggestingNearby(),key,AreaPlanner.keyReady());
+        int lineHeight=mc.font.lineHeight+2,wrap=Math.max(1,gui.guiWidth()-8);
+        int lines=0;
+        for(var row:rows) lines+=mc.font.width(row.text())<=wrap?1:mc.font.split(row.text(),wrap).size();
+        y=Math.max(0,Math.min(y,gui.guiHeight()-lines*lineHeight));
+        for(var row:rows) {
+            if(mc.font.width(row.text())<=gui.guiWidth()-8) {
+                if(y+mc.font.lineHeight>gui.guiHeight()) break;
+                gui.centeredText(mc.font,row.text(),x,y,color(row.color(),alpha)); y+=mc.font.lineHeight+2;
+            } else for(var line:mc.font.split(row.text(),Math.max(1,gui.guiWidth()-8))) {
+                if(y+mc.font.lineHeight>gui.guiHeight()) break;
+                gui.centeredText(mc.font,line,x,y,color(row.color(),alpha)); y+=mc.font.lineHeight+2;
+            }
         }
-        if (!SpongePlanner.suggestingNearby() && AreaPlanner.aimStatus(mc,p.placement())==AreaPlanner.Aim.SNEAK)
-            hint=SpongePlanner.text("area.sneak");
-        if (p.partial()) {
-            var partial = SpongePlanner.text("partial");
-            hint = hint == null ? partial : hint.copy().append(" · ").append(partial);
-        }
-        if (hint != null) {
-            gui.centeredText(mc.font, hint, x, y, color(0xffdf7c, alpha));
-            y += mc.font.lineHeight + 1;
-        }
-        gui.centeredText(mc.font, SpongePlanner.text("counts", p.absorbed().size(), p.edges().size()),
-                x, y, color(0xffffef, alpha));
-        surveyHint(mc,gui,x,y+mc.font.lineHeight+2,alpha);
-    }
-
-    private static void surveyHint(Minecraft mc,GuiGraphicsExtractor gui,int x,int y,int alpha) {
-        if (AreaPlanner.showSelectHint()) {
-            var tip=SpongePlanner.text("area.prompt",SpongePlanner.areaKey.getTranslatedKeyMessage());
-            if (mc.font.width(tip)<gui.guiWidth()-8) gui.centeredText(mc.font,tip,x,y,color(0xb9cfc5,alpha));
-        }
-    }
-
-    static String aimKey(double right, double up) {
-        // Eight compass sectors in screen space; don't reverse direction near a screen edge.
-        double x = Math.abs(right), y = Math.abs(up);
-        if (x + y < 1e-5) return "aim.there";
-        if (y < x * .4142) return right < 0 ? "aim.left" : "aim.right";
-        if (x < y * .4142) return up < 0 ? "aim.down" : "aim.up";
-        return "aim." + (up < 0 ? "down_" : "up_") + (right < 0 ? "left" : "right");
     }
 
     private static int color(int rgb, int alpha) { return alpha << 24 | rgb; }

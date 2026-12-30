@@ -22,6 +22,10 @@ final class SurveyChanges<S> {
     void retain(Predicate<BlockPos> relevant) {
         observed.keySet().removeIf(p->!relevant.test(p)); changed.retainAll(observed.keySet()); unverified.retainAll(observed.keySet());
     }
+    void prioritize(BlockPos p) {
+        if(!changed.remove(p))return;
+        var rest=new LinkedHashSet<>(changed);changed.clear();changed.add(p);changed.addAll(rest);
+    }
     boolean pending() { return !changed.isEmpty(); }
     boolean hasUnverified() { return !unverified.isEmpty(); }
 
