@@ -51,6 +51,7 @@ public final class SpongePlanner implements ClientModInitializer {
         areaKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.sponge-planner.area", InputConstants.KEY_J, group));
         ClientTickEvents.END_CLIENT_TICK.register(SpongePlanner::update);
         ClientChunkEvents.CHUNK_LOAD.register((level,chunk)->AreaPlanner.chunkLoaded(level,chunk.getPos().x(),chunk.getPos().z()));
+        ClientChunkEvents.CHUNK_UNLOAD.register((level,chunk)->AreaPlanner.chunkLoaded(level,chunk.getPos().x(),chunk.getPos().z()));
         HudElementRegistry.attachElementAfter(VanillaHudElements.CROSSHAIR,
                 Identifier.fromNamespaceAndPath("sponge-planner", "forecast"), Overlay::hud);
     }
@@ -164,7 +165,7 @@ public final class SpongePlanner implements ClientModInitializer {
 
     static BlockPos placement(Minecraft mc, BlockHitResult hit, boolean requireReach) {
         var hand = hand(mc);
-        if (hand == null || !mc.level.hasChunkAt(hit.getBlockPos()) || !mc.level.hasChunkAt(hit.getBlockPos().relative(hit.getDirection()))) return null;
+        if (hand == null || !VisibleWater.chunkLoaded(mc.level,hit.getBlockPos()) || !VisibleWater.chunkLoaded(mc.level,hit.getBlockPos().relative(hit.getDirection()))) return null;
         var held=mc.player.getItemInHand(hand);
         if (hit.isWorldBorderHit() || mc.player.getCooldowns().isOnCooldown(held)
                 || !mc.level.mayInteract(mc.player,hit.getBlockPos())

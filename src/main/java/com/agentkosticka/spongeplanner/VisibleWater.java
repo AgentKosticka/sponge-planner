@@ -51,13 +51,13 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
         return cache.computeIfAbsent(pos, p -> {
             if (level.isOutsideBuildHeight(p)) return SpongeSearch.Cell.DRY;
             if(observer==null) {
-                if (!level.hasChunkAt(p) || !canSee(level,player,eye,p)) return SpongeSearch.Cell.UNKNOWN;
+                if (!chunkLoaded(level,p) || !canSee(level,player,eye,p)) return SpongeSearch.Cell.UNKNOWN;
                 var state=level.getBlockState(p); var cell=classify(state);
                 if(heights!=null && cell.absorbable()) heights.put(p,state.getFluidState().getOwnHeight());
                 return cell;
             }
             WaterObservation o;
-            if(level.hasChunkAt(p) && canSee(level,player,eye,p)) o=record(p);
+            if(chunkLoaded(level,p) && canSee(level,player,eye,p)) o=record(p);
             else {
                 o=memory.get(p);
                 if(o==null) { frontier.accept(p); return SpongeSearch.Cell.UNKNOWN; }
@@ -96,13 +96,19 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
         return hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(p);
     }
 
+    // ClientLevel.hasChunk returns true even for the placeholder empty chunk in 26.4.1.
+    // Query the actual cache with a non-loading lookup instead.
+    static boolean chunkLoaded(ClientLevel level,BlockPos p) {
+        return level.getChunkSource().hasChunk(p.getX()>>4,p.getZ()>>4);
+    }
+
     static boolean loaded(ClientLevel level, Vec3 start, Vec3 end) {
         int x0 = (int)Math.floor(Math.min(start.x, end.x)) >> 4;
         int x1 = (int)Math.floor(Math.max(start.x, end.x)) >> 4;
         int z0 = (int)Math.floor(Math.min(start.z, end.z)) >> 4;
         int z1 = (int)Math.floor(Math.max(start.z, end.z)) >> 4;
         for (int x = x0; x <= x1; x++) for (int z = z0; z <= z1; z++)
-            if (!level.hasChunkAt(x << 4, z << 4)) return false;
+            if (!level.getChunkSource().hasChunk(x,z)) return false;
         return true;
     }
 

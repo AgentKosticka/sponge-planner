@@ -144,7 +144,7 @@ final class AreaPlanner {
         }
         selectHint=false; hintLevel=null;
         selected.distant=mc.player.distanceToSqr(Vec3.atCenterOf(selected.anchor))>32*32;
-        selected.unavailable=!mc.level.hasChunkAt(selected.anchor);
+        selected.unavailable=!VisibleWater.chunkLoaded(mc.level,selected.anchor);
         selected.visible=active && !selected.distant && !selected.unavailable;
         if (!selected.visible) {
             // Hiding the HUD or switching tools pauses work, not the survey. Block updates
@@ -172,7 +172,7 @@ final class AreaPlanner {
         var open=new LinkedHashSet<BlockPos>(); int unseen=0;
         var eye=mc.player.getEyePosition();
         for (var p:divider.blocks()) {
-            if (!mc.level.hasChunkAt(p) || !VisibleWater.canSee(mc.level,mc.player,eye,p)) { unseen++; continue; }
+            if (!VisibleWater.chunkLoaded(mc.level,p) || !VisibleWater.canSee(mc.level,mc.player,eye,p)) { unseen++; continue; }
             var state=mc.level.getBlockState(p);
             if (!state.getFluidState().isEmpty() || !state.isCollisionShapeFullBlock(mc.level,p)) open.add(p);
         }
@@ -194,7 +194,7 @@ final class AreaPlanner {
         var hit = mc.level.clip(new ClipContext(start,end,ClipContext.Block.OUTLINE,ClipContext.Fluid.ANY,mc.player));
         if (hit.getType() != HitResult.Type.BLOCK) return null;
         for (BlockPos p : List.of(hit.getBlockPos(),hit.getBlockPos().relative(hit.getDirection()))) {
-            if (mc.level.hasChunkAt(p) && VisibleWater.canSee(mc.level,mc.player,start,p)
+            if (VisibleWater.chunkLoaded(mc.level,p) && VisibleWater.canSee(mc.level,mc.player,start,p)
                     && VisibleWater.classify(mc.level.getBlockState(p)).absorbable()) return p.immutable();
         }
         return null;
@@ -205,7 +205,7 @@ final class AreaPlanner {
         // submissions. Only writes to cells observed by this survey enter the journal.
         if(changes.pending() && clock>=recheckAt) {
             Vec3 now=mc.player.getEyePosition();
-            boolean dirty=changes.advance(96,System.nanoTime()+1_300_000,p->mc.level.hasChunkAt(p)?mc.level.getBlockState(p):null,
+            boolean dirty=changes.advance(96,System.nanoTime()+1_300_000,p->VisibleWater.chunkLoaded(mc.level,p)?mc.level.getBlockState(p):null,
                     p->VisibleWater.canSee(mc.level,mc.player,now,p),(p,state)-> {
                         var actual=WaterObservation.seen(level,p,state); var previous=knowledge.put(p,actual);
                         return !actual.sameMaterial(previous);
@@ -300,7 +300,7 @@ final class AreaPlanner {
                 var p = checks.next();
                 var origin=visible.observation(p);
                 if(origin==null || !origin.replaceable()) continue;
-                if(!visible.wasRemembered(p) && mc.level.hasChunkAt(p)) {
+                if(!visible.wasRemembered(p) && VisibleWater.chunkLoaded(mc.level,p)) {
                     var candidate=spot(mc,eye,p);
                     if(candidate!=null) {
                         var support=visible.observeSupport(candidate.support());
@@ -334,7 +334,7 @@ final class AreaPlanner {
         for (Direction side : SIDES) {
             var support = p.relative(side);
             var toward = side.getOpposite();
-            if (!mc.level.hasChunkAt(support)) continue;
+            if (!VisibleWater.chunkLoaded(mc.level,support)) continue;
             var shape = mc.level.getBlockState(support).getShape(mc.level,support,CollisionContext.of(mc.player));
             if (shape.isEmpty()) continue;
             var boxes=shape.toAabbs();
