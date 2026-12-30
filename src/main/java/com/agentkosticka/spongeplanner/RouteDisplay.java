@@ -16,9 +16,9 @@ final class RouteDisplay {
     }
 
     // Seven-segment digits: top, upper right, lower right, bottom, lower left,
-    // upper left, middle. One or two decimal digits fit within each planned cube.
+    // upper left, middle.
     private static final int[] DIGITS={0x3f,0x06,0x5b,0x4f,0x66,0x6d,0x7d,0x07,0x7f,0x6f};
     static boolean segment(int digit,int segment) { return (DIGITS[digit] & (1<<segment))!=0; }
-    static int digits(int order) { return order<10?1:2; }
-    static int digit(int order,int index) { return order>=10 && index==0?order/10:order%10; }
+    static int digits(int order) { int n=1; while(order>=10){n++;order/=10;} return n; }
+    static int digit(int order,int index) { for(int i=digits(order)-1;i>index;i--)order/=10; return order%10; }
 }

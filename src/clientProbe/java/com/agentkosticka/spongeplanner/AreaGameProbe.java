@@ -307,7 +307,7 @@ final class AreaGameProbe {
             boolean rim=Math.abs(x)==7 || Math.abs(z)==7;
             level.setBlock(p,(rim?Blocks.STONE:Blocks.WATER).defaultBlockState(),2);
         }
-        var snap=new WaterSurvey(o,WaterSurvey.DEFAULT_MAX_WATER,List.of(o),p->VisibleWater.classify(level.getBlockState(p)));
+        var snap=new WaterSurvey(o,0,List.of(o),p->VisibleWater.classify(level.getBlockState(p)));
         while(snap.result()==null) snap.advance(128);
         var plan=DrainRoute.plan(snap.result(),List.of(new DrainRoute.Spot(o,o.below(),true)),Map.of(),null);
         require(plan.refill(),"open sources not flagged before placement");
@@ -338,7 +338,7 @@ final class AreaGameProbe {
         level.setBlockAndUpdate(o,Blocks.SPONGE.defaultBlockState());
         for(;rounds<6;rounds++) {
             var seeds=new ArrayList<>(previous); seeds.sort(Comparator.comparingDouble(o::distSqr));
-            var scan=new WaterSurvey(o,WaterSurvey.DEFAULT_MAX_WATER,seeds,p->VisibleWater.classify(level.getBlockState(p)),
+            var scan=new WaterSurvey(o,0,seeds,p->VisibleWater.classify(level.getBlockState(p)),
                     p->level.getBlockState(p).isAir() || level.getBlockState(p).is(Blocks.WET_SPONGE));
             while(scan.result()==null)scan.advance(7);
             var expected=new HashSet<BlockPos>();
@@ -362,7 +362,7 @@ final class AreaGameProbe {
             var p=o.offset(x,0,z); pool.add(p);
             level.setBlock(p.below(),Blocks.STONE.defaultBlockState(),2); level.setBlock(p,Blocks.WATER.defaultBlockState(),2);
         }
-        var scan=new WaterSurvey(o,WaterSurvey.DEFAULT_MAX_WATER,List.of(o),p->VisibleWater.classify(level.getBlockState(p)));
+        var scan=new WaterSurvey(o,0,List.of(o),p->VisibleWater.classify(level.getBlockState(p)));
         while(scan.result()==null) scan.advance(128);
         var spots=pool.stream().map(p->new DrainRoute.Spot(p,p.below(),true)).toList();
         var r=DrainRoute.plan(scan.result(),spots,Map.of(),null);

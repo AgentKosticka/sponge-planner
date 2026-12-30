@@ -97,7 +97,7 @@ public final class RouteGameProbe {
             if(Math.abs(mc.player.getY()-(origin.getY()+13))>.25) {
                 if(tick%12==0) server.execute(()->server.getPlayerList().getPlayer(id).teleportTo(origin.getX()+.5,origin.getY()+13,origin.getZ()+.5));return;
             }
-            if(HALF>9) { SpongePlanner.SETTINGS.maxWaterBlocks=WaterSurvey.DEFAULT_MAX_WATER;mc.options.fov().set(100); }
+            if(HALF>9) { mc.options.fov().set(100); }
             if(WATER_CLICK && tick<65){
                 mc.player.setXRot(-90);
                 if(tick<60)GameProbe.areaHintVisible=false;

@@ -25,7 +25,7 @@ final class DividerLayout {
     }
 
     static DrainRoute.Divider find(WaterSurvey.MapView map,List<DrainRoute.Spot> spots,Drainage.Data data,Vec3 eye){
-        return new DividerLayout(spots,data,eye).search(map);
+        return new DividerLayout(spots,data,eye).search(map,false);
     }
 
     private static void check(){
@@ -56,13 +56,18 @@ final class DividerLayout {
         return options;
     }
 
-    private DrainRoute.Divider search(WaterSurvey.MapView map){
+    static DrainRoute.Divider existing(WaterSurvey.MapView map,List<DrainRoute.Spot> spots,Drainage.Data data,Vec3 eye){
+        return new DividerLayout(spots,data,eye).search(map,true);
+    }
+
+    private DrainRoute.Divider search(WaterSurvey.MapView map,boolean existing){
         var water=map.water();
         var xs=cuts(water.stream().mapToInt(BlockPos::getX).summaryStatistics());
         var zs=cuts(water.stream().mapToInt(BlockPos::getZ).summaryStatistics());
         var layouts=new ArrayList<Layout>();
         var grids=new ArrayList<Cuts>();
-        for(var x:xs)for(var z:zs){
+        if(existing)grids.add(new Cuts(Set.of(),Set.of(),0));
+        else for(var x:xs)for(var z:zs){
             int cost=0;
             for(var p:water)if(x.contains(p.getX())||z.contains(p.getZ()))cost++;
             if(cost>0 && cost*2<=water.size())grids.add(new Cuts(x,z,cost));
@@ -72,14 +77,14 @@ final class DividerLayout {
             check();
             var x=grid.x;var z=grid.z;
             if(!layouts.isEmpty() && grid.cost>layouts.getFirst().wall.size())break;
-            if(budget.exhausted() || x.isEmpty()&&z.isEmpty())continue;
+            if(budget.exhausted())break;
             var wall=new HashSet<BlockPos>();
             for(var p:water)if(x.contains(p.getX())||z.contains(p.getZ()))wall.add(p);
-            if(wall.isEmpty() || wall.size()*2>water.size()
+            if(wall.size()*2>water.size()
                     ||wall.stream().anyMatch(p->map.cell(p)!=SpongeSearch.Cell.OPEN_WATER && map.cell(p)!=SpongeSearch.Cell.THIN_FLOW))continue;
             var todo=new HashSet<>(water);todo.removeAll(wall);
             var sections=new ArrayList<Set<BlockPos>>();
-            while(!todo.isEmpty() && sections.size()<DrainRoute.MAX_STEPS){
+            while(!todo.isEmpty()){
                 var q=new ArrayDeque<BlockPos>();var part=new HashSet<BlockPos>();
                 var start=todo.iterator().next();todo.remove(start);q.add(start);
                 while(!q.isEmpty()){
@@ -91,12 +96,10 @@ final class DividerLayout {
             if(!todo.isEmpty() || sections.size()<2)continue;
             sections.sort(Comparator.comparingInt((Set<BlockPos> s)->s.size()).reversed());
             var routes=new ArrayList<List<BlockPos>>();
-            int total=0;
             for(var part:sections){
                 if(budget.exhausted() || part.size()>1152)break;
                 var route=section(part,wall);
-                total+=route.size();
-                if(route.isEmpty() || total>DrainRoute.MAX_STEPS)break;
+                if(route.isEmpty())break;
                 routes.add(route);
             }
             if(routes.size()!=sections.size())continue;

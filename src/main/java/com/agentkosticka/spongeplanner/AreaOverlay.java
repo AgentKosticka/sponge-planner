@@ -94,9 +94,9 @@ final class AreaOverlay {
         var right=new Vec3(-left.x(),0,-left.z()).normalize();
         var down=new Vec3(-right.z,0,right.x);
         if(right.lengthSqr()<.5) { right=new Vec3(1,0,0); down=new Vec3(0,0,1); }
-        int total=RouteDisplay.digits(digit); double scale=total==1?1:.76;
+        int total=RouteDisplay.digits(digit); double scale=Math.min(1,1.52/total);
         for(int d=0;d<total;d++) {
-            var base=center.add(right.scale((d-(total-1)*.5)*.36));
+            var base=center.add(right.scale((d-(total-1)*.5)*.47*scale));
             for(int i=0;i<NUMBER_SEGMENTS.length;i++) if(RouteDisplay.segment(RouteDisplay.digit(digit,d),i)) {
                 var s=NUMBER_SEGMENTS[i];
                 Vec3 from=base.add(right.scale(s[0]*scale)).add(down.scale(s[1]*scale));
@@ -116,10 +116,31 @@ final class AreaOverlay {
         Gizmos.line(new Vec3(b.minX,y,b.maxZ),new Vec3(b.maxX,y,b.minZ),color(AMBER,a),2.2f);
     }
 
+    private static final net.minecraft.world.item.ItemStack SPONGE_ICON =
+            new net.minecraft.world.item.ItemStack(net.minecraft.world.item.Items.SPONGE);
+
+    private static void drawProgress(GuiGraphicsExtractor gui) {
+        float cx=gui.guiWidth()*.5f, cy=gui.guiHeight()*.5f-18;
+        var pose=gui.pose();
+        pose.pushMatrix().translate(cx-12,cy-6).scale(.75f);
+        gui.fakeItem(SPONGE_ICON,0,0);
+        pose.popMatrix();
+        float angle=(float)(Math.TAU*Math.floorMod(System.nanoTime(),850_000_000L)/850_000_000L);
+        pose.pushMatrix().translate(cx+7,cy).rotate(angle);
+        for(int i=0;i<8;i++){
+            gui.fill(-1,-6,1,-2,0xa0142028);
+            gui.fill(-1,-5,1,-3,((255-25*i)<<24)|0xe8f5fb);
+            pose.rotate((float)(-Math.PI/4));
+        }
+        pose.popMatrix();
+    }
+
     static void hud(GuiGraphicsExtractor gui) {
         var mc = Minecraft.getInstance();
         if (mc.level==null || mc.player==null || mc.gui.screen()!=null || mc.gui.hud.isHidden()) return;
         var s = SpongePlanner.SETTINGS;
+        if(AreaPlanner.computing() && s.opacity>0 && SpongePlanner.active(mc) && mc.options.getCameraType().isFirstPerson())
+            drawProgress(gui);
         var guide=AreaPlanner.construction();
         if (!s.showLabel || s.opacity==0 || guide==null && !SpongePlanner.active(mc)) return;
         var r = AreaPlanner.result();

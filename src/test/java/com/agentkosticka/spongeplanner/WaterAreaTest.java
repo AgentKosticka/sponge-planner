@@ -19,7 +19,7 @@ final class WaterAreaTest {
         return s.result();
     }
     static WaterSurvey.MapView room(Set<BlockPos> wet) {
-        return survey(O,WaterSurvey.DEFAULT_MAX_WATER,List.of(O),p -> wet.contains(p)?OPEN_WATER:DRY);
+        return survey(O,0,List.of(O),p -> wet.contains(p)?OPEN_WATER:DRY);
     }
     static DrainRoute.Result route(WaterSurvey.MapView map) {
         return DrainRoute.plan(map,map.water().stream().map(p->new DrainRoute.Spot(p,p.below(),true)).toList(),Map.of(),null);
@@ -53,8 +53,16 @@ final class WaterAreaTest {
         assertEquals(128,expanded.water().size());assertTrue(expanded.open().contains(O.east(127)));
     }
 
-    @Test void maximumCapKeepsTerrainReadsBounded() {
-        var reads=new AtomicInteger();int cap=WaterSurvey.MAX_MAX_WATER;
+    @Test void coveredPoolBeyondOldLimitIsOneSurvey() {
+        var scan=new WaterSurvey(O,List.of(O),p->p.getX()>=0 && p.getX()<40 && p.getZ()>=0
+                && p.getZ()<40 && p.getY()>=0 && p.getY()<12 ? OPEN_WATER : DRY,p->false);
+        while(scan.result()==null)assertTrue(scan.advance(128)<=128);
+        assertEquals(19200,scan.result().water().size());
+        assertTrue(scan.result().open().isEmpty());
+    }
+
+    @Test void explicitCapKeepsTerrainReadsBounded() {
+        var reads=new AtomicInteger();int cap=10000;
         var scan=new WaterSurvey(O,cap,List.of(O),p->{reads.incrementAndGet();return OPEN_WATER;});
         while(scan.result()==null)assertTrue(scan.advance(128)<=128);
         assertEquals(cap,scan.result().water().size());assertFalse(scan.result().open().isEmpty());
@@ -144,20 +152,20 @@ final class WaterAreaTest {
         assertEquals(1,r.steps().size()); assertEquals(49,r.steps().getFirst().removed());
     }
 
-    @Test void splitWaterStaysSelectedButAFreshStoneWallSeparatesItsFarSide() {
+    @Test void splitWaterStaysSelectedAcrossNewStoneWalls() {
         var originals=new ArrayList<BlockPos>(); for(int x=-9;x<=9;x++)originals.add(O.east(x));
         originals.sort(Comparator.comparingDouble(O::distSqr));
         Set<BlockPos> water=new HashSet<>(); for(var p:originals)if(Math.abs(p.getX())>6)water.add(p);
         var unknown=O.above(2); // A puddle outside the original drain must not appear through dry ground.
         var fake=(Function<BlockPos,SpongeSearch.Cell>)p->water.contains(p)||p.equals(unknown)?OPEN_WATER:DRY;
-        var split=new WaterSurvey(O,WaterSurvey.DEFAULT_MAX_WATER,originals,fake,originals::contains);
+        var split=new WaterSurvey(O,0,originals,fake,originals::contains);
         while(split.result()==null)split.advance(4);
         var mapped=split.result(); assertEquals(water,mapped.water()); assertEquals(13,mapped.bridges().size());
         var route=route(mapped); assertEquals(2,route.pockets()); assertNull(route.suggestion());
         assertEquals(2,route.steps().size()); assertEquals(0,route.unplanned());
-        var wall=new WaterSurvey(O,WaterSurvey.DEFAULT_MAX_WATER,originals,fake,p->originals.contains(p)&&!p.equals(O.east(4)));
+        var wall=new WaterSurvey(O,0,originals,fake,p->originals.contains(p)&&!p.equals(O.east(4)));
         while(wall.result()==null)wall.advance(4);
-        assertEquals(water.stream().filter(p->p.getX()<0).collect(java.util.stream.Collectors.toSet()),wall.result().water());
+        assertEquals(water,wall.result().water());
         assertFalse(wall.result().bridges().contains(O.east(4)));
     }
 
@@ -172,7 +180,7 @@ final class WaterAreaTest {
         assertTrue(route(s.result()).partial());
         var wall=new WaterSurvey(O,50,past,p->p.equals(O.east(3))?OPEN_WATER:DRY,p->!p.equals(O.east()));
         while(wall.result()==null)wall.advance(2);
-        assertTrue(wall.result().water().isEmpty()); assertEquals(Set.of(O.east()),wall.result().sealed());
+        assertEquals(Set.of(O.east(3)),wall.result().water()); assertEquals(Set.of(O.east()),wall.result().sealed());
     }
 
     @Test void aStillHiddenFormerWetEndpointIsNeverCountedAsWater() {

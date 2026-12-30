@@ -10,18 +10,15 @@ final class WaterCapSettingsTest {
         var f=temp.resolve("old.json");
         Files.writeString(f,"{\"areaRadius\": 4, \"opacity\": 71, \"showRoute\": false, \"hudX\": 0.6}");
         var s=PreviewSettings.load(f);
-        assertEquals(WaterSurvey.DEFAULT_MAX_WATER,s.maxWaterBlocks);
         assertEquals(71,s.opacity);assertFalse(s.showRoute);assertEquals(.6,s.hudX);
-        s.maxWaterBlocks=4096;s.save(f);
+        s.save(f);
         assertFalse(Files.readString(f).contains("areaRadius"));
-        assertEquals(4096,PreviewSettings.load(f).maxWaterBlocks);
     }
-    @Test void malformedNumericLimitsAreClampedToTheSupportedBudget() throws Exception {
-        var f=temp.resolve("limits.json");
-        Files.writeString(f,"{\"maxWaterBlocks\":-1}");
-        assertEquals(WaterSurvey.MIN_MAX_WATER, PreviewSettings.load(f).maxWaterBlocks);
-        Files.writeString(f,"{\"maxWaterBlocks\":999999}");
-        assertEquals(WaterSurvey.MAX_MAX_WATER, PreviewSettings.load(f).maxWaterBlocks);
+    @Test void oldLimitIsIgnored() throws Exception {
+        var f=temp.resolve("old.json");
+        Files.writeString(f,"{\"maxWaterBlocks\":64}");
+        PreviewSettings.load(f).save(f);
+        assertFalse(Files.readString(f).contains("maxWaterBlocks"));
     }
 
     @Test void waterClickSettingsRoundTripIndependently() throws Exception {
@@ -29,12 +26,11 @@ final class WaterCapSettingsTest {
         var settings=PreviewSettings.load(path);
         assertTrue(settings.assumeSourceRenewal);
         assertTrue(settings.midairClick && settings.midairPlanning);
-        settings.midairClick=false;settings.maxWaterBlocks=2048;
+        settings.midairClick=false;
         settings.save(path);
         var saved=PreviewSettings.load(path);
         assertTrue(saved.assumeSourceRenewal);
         assertTrue(saved.midairPlanning);
         assertFalse(saved.midairClick);
-        assertEquals(2048,saved.maxWaterBlocks);
     }
 }

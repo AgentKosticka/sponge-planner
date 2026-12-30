@@ -54,9 +54,6 @@ public final class Menu implements ModMenuApi {
                 var areaKey = SpongePlanner.areaKey;
                 area.addEntry(entries.startKeyCodeField(Component.translatable(areaKey.getName()), InputConstants.getKey(areaKey.saveString()))
                         .setDefaultValue(areaKey.getDefaultKey()).setAllowModifiers(false).setKeySaveConsumer(areaKey::setKey).build());
-                area.addEntry(entries.startIntField(SpongePlanner.text("area.max_water_blocks"),s.maxWaterBlocks)
-                        .setMin(WaterSurvey.MIN_MAX_WATER).setMax(WaterSurvey.MAX_MAX_WATER)
-                        .setTooltip(SpongePlanner.text("area.max_water_blocks.tip")).setDefaultValue(WaterSurvey.DEFAULT_MAX_WATER).setSaveConsumer(v -> s.maxWaterBlocks=v).build());
                 area.addEntry(entries.startBooleanToggle(SpongePlanner.text("area.boundary"),s.showBoundary)
                         .setDefaultValue(true).setSaveConsumer(v -> s.showBoundary=v).build());
                 area.addEntry(entries.startBooleanToggle(SpongePlanner.text("area.route"),s.showRoute)

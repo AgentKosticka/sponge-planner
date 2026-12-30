@@ -123,6 +123,14 @@ final class DrainRoute {
             pocket=state.pocketWater();
         }
         var initial=state;var initialWet=Set.copyOf(state.pocketWater());int initialSources=sources(state),natural=0;
+        if(pockets>1 && split==null && !open && data.renewal() && initialWet.size()>160){
+            var existing=DividerLayout.existing(map,placements,data,eye);
+            if(existing!=null){
+                var route=new Result(map,initialWet,List.of(),initialWet.size(),existing,null,partial,false,false,
+                        pockets,List.of(),List.of(),null,false,dynamicCodes(initial));
+                return afterConstruction(route,heights);
+            }
+        }
         var steps=new ArrayList<Step>();var budget=new Budget();
         var cursor=eye;
         int previewAt=3;
@@ -215,7 +223,7 @@ final class DrainRoute {
         }
         if(!state.pocketWater().isEmpty()&&(steps.size()>=MAX_STEPS||budget.exhausted())){limited=true;partition|=data.renewal()&&refill;}
         Divider suggestion=null;
-        if(walls && split==null && initialSources>1 && !open && data.renewal()
+        if(walls && pockets==1 && split==null && initialSources>1 && !open && data.renewal()
                 && (!state.pocketWater().isEmpty() || steps.size()>initialWet.size()/24)
                 && initialWet.stream().anyMatch(p->initialWet.contains(p.above(2)))){
             var layout=DividerLayout.find(map,placements,data,eye);

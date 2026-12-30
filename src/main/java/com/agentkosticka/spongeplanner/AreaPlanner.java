@@ -23,6 +23,10 @@ final class AreaPlanner {
     });
     private static final Direction[] SIDES = Direction.values();
     private static AreaPlanner selected;
+    private static final Map<ClientLevel,Set<BlockPos>> previousArea=new WeakHashMap<>();
+    static boolean computing(){
+        return selected!=null && (selected.capture!=null || selected.pending!=null && !selected.pending.isDone());
+    }
     private static int clock,ruleCheckAt;
     private static volatile RuleObservation integratedRule;
     private record RuleObservation(ClientLevel level,boolean renewal) {}
@@ -62,7 +66,7 @@ final class AreaPlanner {
     private boolean wallsEnabled=SpongePlanner.SETTINGS.showDivider;
     private DrainRoute.Result display;
     private DrainRoute.Divider divider;
-    private int refreshAt, dirtySince=-1, maxWaterBlocks;
+    private int refreshAt, dirtySince=-1;
     private final Set<ChunkKey> surveyChunks=new HashSet<>();
     private record ChunkKey(int x,int z) { ChunkKey(BlockPos p){this(p.getX()>>4,p.getZ()>>4);} }
     private int deltaAt, deltaStart=-1, settleUntil, verifyAt, dryConfirmUntil;
@@ -94,8 +98,10 @@ final class AreaPlanner {
 
     private AreaPlanner(ClientLevel level, BlockPos anchor) {
         this.level = level; this.anchor = anchor.immutable(); memory.add(this.anchor);
+        var previous=previousArea.get(level);
+        if(previous!=null && previous.contains(anchor))memory.addAll(previous);
         surveyChunks.add(new ChunkKey(anchor));
-        maxWaterBlocks=SpongePlanner.SETTINGS.maxWaterBlocks; renewal=sourceRenewal(level); refreshAt=clock;
+        renewal=sourceRenewal(level); refreshAt=clock;
     }
 
     static boolean selected() { return selected != null; }
@@ -145,9 +151,6 @@ final class AreaPlanner {
             selected.cancel();
             selected.requestSurvey(false);
         }
-        if(selected.maxWaterBlocks!=SpongePlanner.SETTINGS.maxWaterBlocks) {
-            selected.maxWaterBlocks=SpongePlanner.SETTINGS.maxWaterBlocks; selected.cancel(); selected.requestSurvey(false);
-        }
         if(selected.renewal!=sourceRenewal(selected.level)) {
             selected.renewal=sourceRenewal(selected.level); selected.replan();
         }
@@ -158,7 +161,10 @@ final class AreaPlanner {
     }
 
     static void clear() {
-        if (selected != null) selected.cancel();
+        if (selected != null) {
+            if(selected.last!=null) previousArea.put(selected.level,selected.memory);
+            selected.cancel();
+        }
         selected = null;
     }
 
@@ -265,7 +271,6 @@ final class AreaPlanner {
 
     private void measureWall(Minecraft mc) {
         var open=new LinkedHashSet<BlockPos>(); int unseen=0;
-        var eye=mc.player.getEyePosition();
         var layout=automatic();
         if(layout!=null){
             // These cells were surveyed as water. Keep their markers until a
@@ -293,7 +298,7 @@ final class AreaPlanner {
             return;
         }
         for (var p:divider.blocks()) {
-            if (!VisibleWater.chunkLoaded(mc.level,p) || !VisibleWater.canSee(mc.level,mc.player,eye,p)) { unseen++; continue; }
+            if (!VisibleWater.chunkLoaded(mc.level,p)) { unseen++; continue; }
             var state=mc.level.getBlockState(p);
             if (!state.getFluidState().isEmpty() || !state.isCollisionShapeFullBlock(mc.level,p)) open.add(p);
         }
@@ -324,10 +329,9 @@ final class AreaPlanner {
     private void advance(Minecraft mc) {
         // Check changed cells before advancing the route.
         if(changes.pending() && clock>=recheckAt) {
-            Vec3 now=mc.player.getEyePosition();
             if(display!=null&&!display.steps().isEmpty()) changes.prioritize(display.steps().getFirst().spot().pos());
             changes.advance(128,System.nanoTime()+1_800_000,p->VisibleWater.chunkLoaded(mc.level,p)?mc.level.getBlockState(p):null,
-                    p->VisibleWater.canSee(mc.level,mc.player,now,p),(p,state)-> {
+                    p->true,(p,state)-> {
                         var actual=WaterObservation.seen(level,p,state); var previous=knowledge.put(p,actual);
                         if(!actual.sameMaterial(previous)) {
                             deltas.merge(p,new Delta(previous,actual),(a,b)->new Delta(a.before(),b.after()));
@@ -364,7 +368,7 @@ final class AreaPlanner {
             deltas.clear();deltaStart=-1;
             if(dirty) requestSurvey(true);
         }
-        verifySettled(mc);
+        verifySettled();
         if(preview!=null && pending!=null && !pending.isDone()){
             var latest=preview.getAndSet(null);
             if(latest!=null){
@@ -406,7 +410,7 @@ final class AreaPlanner {
         if (capture == null) {
             dirtySince=-1; needsSurvey=false;
             var seeds=new ArrayList<>(memory); seeds.sort(Comparator.comparingDouble(anchor::distSqr));
-            capture = new Capture(mc,anchor,maxWaterBlocks,seeds,mc.player.getEyePosition(),changes,knowledge,spots,surveyChunks); surveys++;
+            capture = new Capture(mc,anchor,seeds,mc.player.getEyePosition(),changes,knowledge,spots,surveyChunks); surveys++;
         }
         if (capture.advance(mc)) {
             var map=capture.survey.result(); var remembered=!capture.visible.remembered().isEmpty();
@@ -505,13 +509,13 @@ final class AreaPlanner {
                 &&before.drainage().source()==after.drainage().source()&&before.cell()==after.cell();
     }
 
-    private void verifySettled(Minecraft mc) {
+    private void verifySettled() {
         if(!projected||clock<verifyAt||clock<settleUntil||needsSurvey||capture!=null||pending!=null||verifyWater.isEmpty())return;
-        var eye=mc.player.getEyePosition();int work=0;long until=System.nanoTime()+1_200_000;
-        var candidates=new ArrayList<>(verifyWater);
+        long until=System.nanoTime()+1_200_000;
+        var candidates=verifyWater.stream().limit(96).toList();
         for(var p:candidates) {
-            if(work++>=96||System.nanoTime()>until)break;
-            if(!VisibleWater.chunkLoaded(level,p)||!VisibleWater.canSee(level,mc.player,eye,p)){
+            if(System.nanoTime()>until)break;
+            if(!VisibleWater.chunkLoaded(level,p)){
                 verifyWater.remove(p);verifyWater.add(p);verifyMismatch.remove(p);continue;
             }
             var fluid=level.getFluidState(p);
@@ -548,14 +552,14 @@ final class AreaPlanner {
         final Map<BlockPos,VerifiedSpot> valid = new LinkedHashMap<>();
         final Map<BlockPos,VerifiedSpot> previousSpots;
         private Iterator<BlockPos> checks;
-        Capture(Minecraft mc, BlockPos anchor, int maxWaterBlocks, List<BlockPos> seeds, Vec3 eye,
+        Capture(Minecraft mc, BlockPos anchor, List<BlockPos> seeds, Vec3 eye,
                 SurveyChanges<net.minecraft.world.level.block.state.BlockState> changes,
                 Map<BlockPos,WaterObservation> knowledge,Map<BlockPos,VerifiedSpot> previousSpots,Set<ChunkKey> surveyChunks) {
             this.eye = eye; this.previousSpots=previousSpots;
             visible = new VisibleWater(mc.level, mc.player, eye, true,knowledge,(p,o)-> {
                 knowledge.put(p,o); changes.observe(p,o.state());surveyChunks.add(new ChunkKey(p));
             },changes::frontier);
-            survey = new WaterSurvey(anchor,maxWaterBlocks,seeds,visible,visible::dryPassage);
+            survey = new WaterSurvey(anchor,seeds,visible,visible::dryPassage);
         }
 
         boolean advance(Minecraft mc) {

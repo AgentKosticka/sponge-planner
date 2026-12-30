@@ -43,7 +43,7 @@ class RouteDisplayTest {
         assertEquals(List.of(r.steps().getFirst()),RouteDisplay.marked(r,false));
         assertTrue(RouteDisplay.marked(route(0,0,false,false,false),false).isEmpty());
         var glyphs=new HashSet<Integer>();
-        for(int order=1;order<=DrainRoute.MAX_STEPS;order++) {
+        for(int order=1;order<=1500;order++) {
             int combined=0;for(int d=0;d<RouteDisplay.digits(order);d++) {
                 int mask=0; for(int i=0;i<7;i++) if(RouteDisplay.segment(RouteDisplay.digit(order,d),i)) mask|=1<<i;
                 assertNotEquals(0,mask);combined=(combined<<7)|mask;

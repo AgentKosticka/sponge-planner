@@ -13,7 +13,7 @@ import net.minecraft.world.phys.AABB;
 import java.util.*;
 
 public final class DividerGameProbe {
-    public static boolean traced;
+    public static boolean traced, spinning;
     private static final Set<BlockPos> drawn=new HashSet<>();
     public static void mark(AABB box,int color){
         if(Boolean.getBoolean("sponge.gridProbe") && (color&0xffffff)==0xf19150)
@@ -64,6 +64,7 @@ public final class DividerGameProbe {
         if(phase==4){
             var live=AreaPlanner.result();
             check(live!=null,"disappearing route");
+            check(AreaPlanner.surveyCount()==1,"unexpected survey while draining");
             int consumed=grid.route().size()-live.steps().size();
             check(consumed>=0 && live.steps().equals(grid.route().subList(consumed,grid.route().size())),
                     "remaining order changed after "+step+" sponges");
@@ -74,7 +75,7 @@ public final class DividerGameProbe {
                 check(traced,"no yellow tracer drawn");
                 System.out.println("GRID CLIENT PASS: yellow tracer drawn, HUD reached zero");mc.stop();
             }
-            check(tick<1800,"client route did not finish");
+            check(tick<14000,"client route did not finish");
             return;
         }
         check(tick<14000 && (phase==4||tick<1400),"grid timeout phase="+phase);
@@ -89,6 +90,8 @@ public final class DividerGameProbe {
                 level.setBlock(p,(rim?Blocks.STONE:Blocks.WATER).defaultBlockState(),2);
                 if(!rim)expected.put(p,8);
             }
+            if(n>24)for(int x=0;x<n/2;x++)for(int z=0;z<n;z++)
+                level.setBlock(o.offset(x,depth,z),Blocks.STONE.defaultBlockState(),2);
             sp.getInventory().setItem(0,new ItemStack(Items.SPONGE,64));sp.inventoryMenu.broadcastChanges();
             sp.getAbilities().flying=true;sp.onUpdateAbilities();
             sp.teleportTo(o.getX()+n*.5+.2,o.getY()+depth+17,o.getZ()+n*.5+.2);base=o;
@@ -101,6 +104,7 @@ public final class DividerGameProbe {
         }else if(phase==1 && AreaPlanner.result()!=null && !AreaPlanner.refreshing()){
             var route=AreaPlanner.result();
             check(route.pocket().size()==n*n*depth,"survey count "+route.pocket().size());
+            check(spinning,"missing spinner");
             grid=route.suggestion();
             System.out.printf("GRID survey=%d steps=%d unplanned=%d partition=%b partial=%b open=%b renewal=%b enabled=%b wall=%s%n",route.pocket().size(),route.steps().size(),route.unplanned(),route.partitionRequired(),route.partial(),route.open(),AreaPlanner.renewalEnabled(),SpongePlanner.SETTINGS.showDivider,grid==null?"none":grid.blocks().size());
             check(grid!=null&&grid.automatic(),"no layout");
@@ -131,7 +135,27 @@ public final class DividerGameProbe {
         }else if(phase==5 && AreaPlanner.result()!=null && !AreaPlanner.result().steps().isEmpty()){
             check(AreaPlanner.result().steps().equals(grid.route()),"route changed after walls");
             check(AreaPlanner.construction()==null,"guide still active");
-            server.execute(()->server.tickRateManager().setTickRate(200));
+            check(AreaPlanner.surveyCount()==1,"unexpected survey");
+            if(n==16){
+                KeyMapping.click(InputConstants.getKey(SpongePlanner.areaKey.saveString()));
+                phase=6;return;
+            }
+            server.execute(()->server.tickRateManager().setTickRate(n>24?400:200));
+            phase=4;
+        }else if(phase==6 && !AreaPlanner.selected()){
+            var target=base.offset(1,depth-1,1);
+            var delta=net.minecraft.world.phys.Vec3.atCenterOf(target).subtract(mc.player.getEyePosition());
+            mc.player.setYRot((float)Math.toDegrees(Math.atan2(-delta.x,delta.z)));
+            mc.player.setXRot((float)-Math.toDegrees(Math.atan2(delta.y,Math.hypot(delta.x,delta.z))));
+            KeyMapping.click(InputConstants.getKey(SpongePlanner.areaKey.saveString()));
+            phase=7;
+        }else if(phase==7 && AreaPlanner.result()!=null && !AreaPlanner.refreshing()){
+            var r=AreaPlanner.result();
+            check(r.pocket().size()==n*n*depth-grid.blocks().size() && r.suggestion()==null && r.unplanned()==0,
+                    "resurvey wet="+r.pocket().size()+" unplanned="+r.unplanned());
+            System.out.println("GRID RESURVEY PASS wet="+r.pocket().size()+" sections="+r.pockets());
+            grid=new DrainRoute.Divider(false,0,grid.blocks(),r.steps());
+            server.execute(()->server.tickRateManager().setTickRate(n>24?400:200));
             phase=4;
         }else if(phase==4 && tick%3==0)server.execute(()->runStep(server.getPlayerList().getPlayer(id).level()));
     }

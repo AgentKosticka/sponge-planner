@@ -17,6 +17,7 @@ import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 abstract class HudProbe {
     @Inject(method="fill(IIIII)V",at=@At("HEAD"))
     private void tracer(int x,int y,int right,int bottom,int color,CallbackInfo info){
+        if(color==0xa0142028 && x==-1 && y==-6)com.agentkosticka.spongeplanner.DividerGameProbe.spinning=true;
         if((color&0xffffff)==0xffdf36 && x==7 && y==0 && bottom==1 && right>9)
             com.agentkosticka.spongeplanner.DividerGameProbe.traced=true;
     }

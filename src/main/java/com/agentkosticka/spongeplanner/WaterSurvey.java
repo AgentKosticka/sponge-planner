@@ -9,7 +9,9 @@ import java.util.function.Predicate;
 
 /** Tracks one selected water area as drainage opens dry gaps between its remaining pools. */
 final class WaterSurvey {
-    static final int DEFAULT_MAX_WATER = 8192, MIN_MAX_WATER = 64, MAX_MAX_WATER = 8192;
+    WaterSurvey(BlockPos anchor,List<BlockPos> starts,Function<BlockPos,SpongeSearch.Cell> view,Predicate<BlockPos> dryPassage) {
+        this(anchor,0,starts,view,dryPassage);
+    }
     private static final Direction[] SIDES = Direction.values();
 
     record MapView(BlockPos seed, Set<BlockPos> water, Map<BlockPos, SpongeSearch.Cell> cells,
@@ -30,7 +32,6 @@ final class WaterSurvey {
     private final Set<BlockPos> bridges = new LinkedHashSet<>(), unseenHistory=new LinkedHashSet<>(), sealed=new HashSet<>();
     private final ArrayDeque<BlockPos> queue = new ArrayDeque<>();
     private BlockPos seed, from;
-    private boolean started;
     private int face;
     private MapView result;
 
@@ -40,7 +41,7 @@ final class WaterSurvey {
 
     WaterSurvey(BlockPos anchor,int cap,List<BlockPos> starts,Function<BlockPos,SpongeSearch.Cell> view,
                 Predicate<BlockPos> dryPassage) {
-        this.anchor=anchor; this.cap=Math.max(1,cap); this.starts=starts.iterator();
+        this.anchor=anchor; this.cap=cap; this.starts=starts.iterator();
         this.history=Set.copyOf(starts); this.view=view; this.trackHistory=dryPassage!=null;
         this.dryPassage=trackHistory?dryPassage:p->false;
     }
@@ -48,14 +49,16 @@ final class WaterSurvey {
     int advance(int budget) {
         int work=0;
         while(result==null && work<budget) {
-            if(!started && starts.hasNext()) {
-                var p=starts.next(); var c=cells.computeIfAbsent(p,view);
-                if(c.absorbable()) { seed=p; wet.add(p); queue.add(p); started=true; }
+            if(from==null && queue.isEmpty() && starts.hasNext() && (cap==0 || wet.size()<cap)) {
+                var p=starts.next();
+                if(wet.contains(p)||bridges.contains(p)||unseenHistory.contains(p)){work++;continue;}
+                var c=cells.computeIfAbsent(p,view);
+                if(c.absorbable()) { if(seed==null)seed=p; wet.add(p); queue.add(p); }
                 else if(c==SpongeSearch.Cell.DRY && passage.computeIfAbsent(p,dryPassage::test)) {
-                    bridges.add(p); queue.add(p); started=true;
+                    bridges.add(p); queue.add(p);
                 } else if (c==SpongeSearch.Cell.UNKNOWN && trackHistory) {
                     // History keeps hidden sections connected without guessing their water level.
-                    blind.add(p); unseenHistory.add(p); queue.add(p); started=true;
+                    blind.add(p); unseenHistory.add(p); queue.add(p);
                 } else if(c==SpongeSearch.Cell.UNKNOWN) blind.add(p);
                 else if(c==SpongeSearch.Cell.DRY && trackHistory) sealed.add(p);
                 work++; continue;
@@ -75,16 +78,16 @@ final class WaterSurvey {
                 if(c==SpongeSearch.Cell.UNKNOWN) {
                     blind.add(from);
                     if (trackHistory && history.contains(p) && !unseenHistory.contains(p)
-                            && unseenHistory.size()+bridges.size()<cap*2) {
+                            && (cap==0 || unseenHistory.size()+bridges.size()<cap*2)) {
                         unseenHistory.add(p); queue.addLast(p);
                     }
                 } else if(c.absorbable() && !wet.contains(p)) {
-                    if(wet.size()>=cap) open.add(from);
+                    if(cap>0 && wet.size()>=cap) open.add(from);
                     else { if(seed==null) seed=p; wet.add(p); queue.addLast(p); }
                 } else if(c==SpongeSearch.Cell.DRY && trackHistory && history.contains(p)
                         && !bridges.contains(p)) {
                     if (!passage.computeIfAbsent(p,dryPassage::test)) sealed.add(p);
-                    else if(bridges.size()+unseenHistory.size()<cap*2) { bridges.add(p); queue.addLast(p); }
+                    else if(cap==0 || bridges.size()+unseenHistory.size()<cap*2) { bridges.add(p); queue.addLast(p); }
                     else blind.add(from);
                 }
             }

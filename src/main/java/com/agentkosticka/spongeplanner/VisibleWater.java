@@ -57,7 +57,7 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
                 return cell;
             }
             WaterObservation o;
-            if(chunkLoaded(level,p) && canSee(level,player,eye,p)) o=record(p);
+            if(chunkLoaded(level,p)) o=record(p);
             else {
                 o=memory.get(p);
                 if(o==null) { frontier.accept(p); return SpongeSearch.Cell.UNKNOWN; }

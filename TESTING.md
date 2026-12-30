@@ -24,7 +24,7 @@ Use the separate JVM flag `-Dsponge.routeProbe=true` in a fresh test world. The 
 
 ## Adjustable survey count
 
-`-Dsponge.capProbe=true` builds an actual continuous, 97-block-long channel. Through the real Cloth config it sets the maximum to 64 and checks the capped water count and HUD warning. Increasing it to 128 yields all 97 blocks including both ends, with exactly one new survey. Moving more than 32 blocks from the initial selection leaves the same forecast pinned. The unit suite also checks a 300-block channel, the maximum 8,192-cell bounded traversal, and migration from the old radius config.
+`-Dsponge.capProbe=true` tests a 97-block channel and checks that moving along it keeps the route pinned.
 
 ## Actual settled-water oracle
 
@@ -40,4 +40,4 @@ Run the integrated settlement probe with `-Dsponge.settlementProbe=true -Dsponge
 
 ## Automatic divider layout
 
-Use the disposable client probe with `-Dsponge.gridProbe=true` and `-Dsponge.gridWidth=12` or `16`. It selects the pool from above, checks rendered orange markers and the half-built guide, then builds the remaining walls. The test server places the planned sponges in sequence, allowing at least 75 game ticks per placement and comparing the water level at every surveyed cell. The probe logs intermediate fluid differences, checks the remaining route order each tick, and checks the yellow tracer and final server and client water counts. The faster tick rate applies to this test world.
+Use the disposable client probe with `-Dsponge.gridProbe=true` and `-Dsponge.gridWidth=12` , `16` or `27`. The 16-wide test reselects the divided pool. The 27-wide test covers part of the pool with stone and checks all 8,748 water blocks. It selects the pool from above, checks rendered orange markers and the half-built guide, then builds the remaining walls. The test server places the planned sponges in sequence, allowing at least 75 game ticks per placement and comparing the water level at every surveyed cell. The probe logs intermediate fluid differences, checks the remaining route order each tick, and checks the yellow tracer and final server and client water counts. The faster tick rate applies to this test world.
