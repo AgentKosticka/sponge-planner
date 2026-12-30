@@ -30,8 +30,21 @@ class SurveyChangesTest {
     @Test void hiddenAndUnloadedChangesWaitForSightAndNeverInventState() {
         var changes=new SurveyChanges<String>(); changes.observe(pool,"water"); changes.note(pool);
         assertFalse(changes.advance(8,p->null,p->true)); assertTrue(changes.pending());
-        assertFalse(changes.advance(8,p->"air",p->false)); assertTrue(changes.pending());
-        assertTrue(changes.advance(8,p->"air",p->true)); assertFalse(changes.pending());
+        assertFalse(changes.advance(8,p->"air",p->false)); assertTrue(changes.pending()); assertTrue(changes.hasUnverified());
+        assertTrue(changes.advance(8,p->"air",p->true)); assertFalse(changes.pending()); assertFalse(changes.hasUnverified());
+    }
+    @Test void visualPropertyChangesUpdateTheJournalButNotThePlan() {
+        var changes=new SurveyChanges<String>(); changes.observe(pool,"lamp off"); changes.note(pool);
+        assertFalse(changes.advance(8,Long.MAX_VALUE,p->"lamp on",p->true,(p,state)->false));
+        changes.note(pool);
+        assertFalse(changes.advance(8,p->"lamp on",p->true));
+    }
+    @Test void anUnknownFrontierCanChangeWithoutDisclosingAHiddenState() {
+        var changes=new SurveyChanges<String>(); changes.frontier(pool);
+        assertFalse(changes.pending()); // Walking to an unknown frontier alone did not change it.
+        changes.note(pool);
+        assertFalse(changes.advance(8,p->"water",p->false)); assertTrue(changes.pending());
+        assertTrue(changes.advance(8,p->"water",p->true)); assertFalse(changes.pending());
     }
     @Test void chunkReloadOnlyChecksPreviouslyObservedPositions() {
         var changes=new SurveyChanges<String>(); changes.observe(pool,"water"); changes.observe(separate,"water");

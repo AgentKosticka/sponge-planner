@@ -66,5 +66,6 @@
   "sponge-planner.area.bind": "Nastav klávesu oblasti v ovládání",
   "sponge-planner.area.key_conflict": "Tuto klávesu používá i jiná akce. Změň ji v ovládání.",
   "sponge-planner.area.distant": "Vybraná voda je dál",
-  "sponge-planner.area.unavailable": "Vybraná voda není načtená"
+  "sponge-planner.area.unavailable": "Vybraná voda není načtená",
+  "sponge-planner.area.remembered": "Některé bloky z dřívějšího průzkumu"
 }

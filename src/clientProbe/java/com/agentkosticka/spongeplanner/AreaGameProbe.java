@@ -57,6 +57,7 @@ final class AreaGameProbe {
                     level.setBlock(p.below(),Blocks.PRISMARINE_BRICKS.defaultBlockState(),2);
                     level.setBlock(p,(room || sea || intake ? Blocks.WATER : Blocks.DARK_PRISMARINE).defaultBlockState(),2);
                 }
+                level.setBlock(o.west(4),Blocks.REDSTONE_LAMP.defaultBlockState(),2);
                 // Visible waterlogged block: absorbs water, retains its solid after drainage.
                 level.setBlock(o.north(2).west(2),Blocks.OAK_SLAB.defaultBlockState().setValue(BlockStateProperties.WATERLOGGED,true),2);
                 sp.getInventory().setItem(0,new ItemStack(Items.SPONGE,4));
@@ -144,8 +145,13 @@ final class AreaGameProbe {
         } else if (phase==12) {
             aim(mc,Vec3.atCenterOf(origin));
             require(r==pinnedResult && AreaPlanner.surveyCount()==stableSurveys,"returning to the area changed an unchanged survey");
-            if(tick>changed+15) {
-                System.out.println("AREA PINNED: same immutable result and one survey after walking, turning away, unrelated world update and returning");
+            if(tick==changed+6 || tick==changed+14) {
+                boolean lit=tick==changed+6;
+                server.execute(()->server.getPlayerList().getPlayer(id).level().setBlockAndUpdate(origin.west(4),
+                        Blocks.REDSTONE_LAMP.defaultBlockState().setValue(BlockStateProperties.LIT,lit)));
+            }
+            if(tick>changed+25) {
+                System.out.println("AREA PINNED: same immutable result and one survey after walking, turning away, unrelated update, lamp toggles and returning");
                 mc.options.keyShift.setDown(true); phase=2; changed=tick;
             }
         } else if (phase==2 && mc.player.isShiftKeyDown() && tick>changed+2) {
@@ -154,6 +160,7 @@ final class AreaGameProbe {
             mc.options.keyShift.setDown(false);
             if (!AreaPlanner.hasDivider()) throw new AssertionError("Sneak + area key lost its visible divider");
             if (r==null || r.modeled()==null) return;
+            require(AreaPlanner.surveyCount()==stableSurveys,"virtual divider or a display setting restarted the actual survey");
             if (!checkedSettings) {
                 var menu=(me.shedaniel.clothconfig2.gui.AbstractConfigScreen)new Menu().getModConfigScreenFactory().create(new net.minecraft.client.gui.screens.PauseScreen(true));
                 mc.gui.setScreen(menu);

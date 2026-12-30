@@ -66,5 +66,6 @@
   "sponge-planner.area.bind": "Set an area key in Controls",
   "sponge-planner.area.key_conflict": "That key is shared. Rebind it in Controls.",
   "sponge-planner.area.distant": "Selected water is farther away",
-  "sponge-planner.area.unavailable": "Selected water is not loaded"
+  "sponge-planner.area.unavailable": "Selected water is not loaded",
+  "sponge-planner.area.remembered": "Some cells last seen"
 }

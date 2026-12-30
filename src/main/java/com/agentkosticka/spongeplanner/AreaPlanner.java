@@ -34,6 +34,8 @@ final class AreaPlanner {
     private final BlockPos anchor;
     private final LinkedHashSet<BlockPos> memory = new LinkedHashSet<>();
     private final SurveyChanges<net.minecraft.world.level.block.state.BlockState> changes = new SurveyChanges<>();
+    private final Map<BlockPos,WaterObservation> knowledge=new HashMap<>();
+    private Map<BlockPos,VerifiedSpot> spots=Map.of();
     private Capture capture;
     private Future<DrainRoute.Result> pending;
     private DrainRoute.Result display;
@@ -46,7 +48,8 @@ final class AreaPlanner {
     record WallGuide(Set<BlockPos> unfinished, int unseen) {}
     static WallGuide construction() { return selected==null?null:selected.guide; }
     private Snapshot last;
-    private record Snapshot(WaterSurvey.MapView map,List<DrainRoute.Spot> spots,Map<BlockPos,Float> heights) {}
+    private record Snapshot(WaterSurvey.MapView map,List<DrainRoute.Spot> spots,Map<BlockPos,Float> heights,boolean remembered) {}
+    private record VerifiedSpot(DrainRoute.Spot spot,WaterObservation origin,WaterObservation support) {}
 
     private AreaPlanner(ClientLevel level, BlockPos anchor) {
         this.level = level; this.anchor = anchor.immutable(); memory.add(this.anchor);
@@ -58,6 +61,8 @@ final class AreaPlanner {
     static boolean hasDivider() { return selected != null && selected.divider != null; }
     static boolean distant() { return selected!=null && selected.distant; }
     static boolean unavailable() { return selected!=null && selected.unavailable; }
+    static boolean remembered() { return selected!=null && (selected.changes.hasUnverified()
+            || selected.last!=null && selected.last.remembered()); }
     static int surveyCount() { return selected==null?0:selected.surveys; }
 
     static void blockChanged(ClientLevel level,BlockPos pos) {
@@ -201,7 +206,10 @@ final class AreaPlanner {
         if(changes.pending() && clock>=recheckAt) {
             Vec3 now=mc.player.getEyePosition();
             boolean dirty=changes.advance(96,System.nanoTime()+1_300_000,p->mc.level.hasChunkAt(p)?mc.level.getBlockState(p):null,
-                    p->VisibleWater.canSee(mc.level,mc.player,now,p));
+                    p->VisibleWater.canSee(mc.level,mc.player,now,p),(p,state)-> {
+                        var actual=WaterObservation.seen(level,p,state); var previous=knowledge.put(p,actual);
+                        return !actual.sameMaterial(previous);
+                    });
             recheckAt=clock+3;
             if(dirty) requestSurvey(true);
         }
@@ -211,17 +219,15 @@ final class AreaPlanner {
                 // A virtual divider isn't a new body of water. Maintain the actual survey,
                 // including the other side until a real solid partition separates it.
                 if (divider != null && display.modeled() == null) divider = null;
-                var old=new ArrayList<>(memory); var actual=display.survey();
+                var actual=display.survey();
                 memory.clear();
                 if(!actual.sealed().contains(anchor)) memory.add(anchor);
                 memory.addAll(actual.water()); memory.addAll(actual.bridges()); memory.addAll(actual.unseenHistory());
-                if(display.partial()) for(var p:old) {
-                    if(memory.size()>=WaterSurvey.CAP*2) break;
-                    if(!actual.sealed().contains(p)) memory.add(p);
-                }
                 var observed=new HashSet<>(actual.cells().keySet());
-                for(var spot:last.spots()) { observed.add(spot.pos()); observed.add(spot.support()); }
-                changes.retain(p->observed.contains(p)||memory.contains(p)||Arrays.stream(SIDES).anyMatch(d->memory.contains(p.relative(d))));
+                for(var v:spots.values()) { observed.add(v.spot().pos()); observed.add(v.spot().support()); }
+                java.util.function.Predicate<BlockPos> relevant=p->observed.contains(p)||memory.contains(p)
+                        ||Arrays.stream(SIDES).anyMatch(d->memory.contains(p.relative(d)));
+                changes.retain(relevant); knowledge.keySet().removeIf(p->!relevant.test(p));
             } catch (CancellationException ignored) {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt(); clear(); return;
@@ -235,11 +241,19 @@ final class AreaPlanner {
         if (capture == null) {
             dirtySince=-1;
             var seeds=new ArrayList<>(memory); seeds.sort(Comparator.comparingDouble(anchor::distSqr));
-            capture = new Capture(mc,anchor,seeds,mc.player.getEyePosition(),changes); surveys++;
+            capture = new Capture(mc,anchor,seeds,mc.player.getEyePosition(),changes,knowledge,spots); surveys++;
         }
         if (capture.advance(mc)) {
-            var map=capture.survey.result();
-            last=new Snapshot(map,capture.spots(),Map.copyOf(capture.visible.heights()));
+            var map=capture.survey.result(); var remembered=!capture.visible.remembered().isEmpty();
+            if(remembered) {
+                // The old states are previous observations, not the current contents of a
+                // hidden block. Mark this forecast partial even when only a boundary is old.
+                var blind=new HashSet<>(map.blind()); blind.addAll(map.water()); blind.addAll(map.bridges());
+                map=new WaterSurvey.MapView(map.seed(),map.water(),map.cells(),map.open(),Set.copyOf(blind),
+                        map.bridges(),map.unseenHistory(),map.sealed());
+            }
+            spots=Map.copyOf(capture.valid);
+            last=new Snapshot(map,capture.spots(),Map.copyOf(capture.visible.heights()),remembered);
             capture=null; needsSurvey=false; submit();
         }
     }
@@ -248,11 +262,16 @@ final class AreaPlanner {
         final VisibleWater visible;
         final WaterSurvey survey;
         final Vec3 eye;
-        final ArrayList<DrainRoute.Spot> valid = new ArrayList<>();
+        final Map<BlockPos,VerifiedSpot> valid = new LinkedHashMap<>();
+        final Map<BlockPos,VerifiedSpot> previousSpots;
         private Iterator<BlockPos> checks;
-        Capture(Minecraft mc, BlockPos anchor, List<BlockPos> seeds, Vec3 eye, SurveyChanges<net.minecraft.world.level.block.state.BlockState> changes) {
-            this.eye = eye;
-            visible = new VisibleWater(mc.level, mc.player, eye, true, changes::observe);
+        Capture(Minecraft mc, BlockPos anchor, List<BlockPos> seeds, Vec3 eye,
+                SurveyChanges<net.minecraft.world.level.block.state.BlockState> changes,
+                Map<BlockPos,WaterObservation> knowledge,Map<BlockPos,VerifiedSpot> previousSpots) {
+            this.eye = eye; this.previousSpots=previousSpots;
+            visible = new VisibleWater(mc.level, mc.player, eye, true,Map.copyOf(knowledge),(p,o)-> {
+                knowledge.put(p,o); changes.observe(p,o.state());
+            },changes::frontier);
             survey = new WaterSurvey(anchor,SpongePlanner.SETTINGS.areaRadius,WaterSurvey.CAP,seeds,visible,visible::dryPassage);
         }
 
@@ -279,9 +298,26 @@ final class AreaPlanner {
             }
             while (checks.hasNext() && left-- > 0 && System.nanoTime() < until) {
                 var p = checks.next();
-                if (mc.level.hasChunkAt(p) && mc.level.getBlockState(p).canBeReplaced()) {
-                    var spot = spot(mc,eye,p);
-                    if (spot != null) { visible.observeSupport(spot.support()); valid.add(spot); }
+                var origin=visible.observation(p);
+                if(origin==null || !origin.replaceable()) continue;
+                if(!visible.wasRemembered(p) && mc.level.hasChunkAt(p)) {
+                    var candidate=spot(mc,eye,p);
+                    if(candidate!=null) {
+                        var support=visible.observeSupport(candidate.support());
+                        // The support ray is live, but do not mix it with an older shape if
+                        // a state transition happened since that block was first sampled.
+                        if(support!=null && support.state()==mc.level.getBlockState(candidate.support())
+                                && origin.state()==mc.level.getBlockState(p)) {
+                            valid.put(p,new VerifiedSpot(candidate,origin,support)); continue;
+                        }
+                    }
+                }
+                // A verified original placement remains part of the survey when no longer
+                // visible from this angle, provided neither its origin nor support changed.
+                var old=previousSpots.get(p);
+                if(old!=null && old.origin().sameMaterial(origin)) {
+                    var support=visible.observation(old.spot().support());
+                    if(old.support().sameMaterial(support)) valid.put(p,old);
                 }
             }
             return !checks.hasNext();
@@ -289,7 +325,7 @@ final class AreaPlanner {
 
         List<DrainRoute.Spot> spots() {
             var m=survey.result();
-            return DrainRoute.sample(valid,eye,m.seed(),m.water());
+            return DrainRoute.sample(valid.values().stream().map(VerifiedSpot::spot).toList(),eye,m.seed(),m.water());
         }
     }
 

@@ -133,7 +133,8 @@ final class AreaOverlay {
                 else if (r.steps().size()>1) rows.add(row(CHALK,r.refill()?"area.route_refill":"area.route_complete",r.steps().size()));
             }
             if (r.open()) rows.add(row(AMBER,"area.open"));
-            else if (r.partial()) rows.add(row(AMBER,"partial"));
+            if(AreaPlanner.remembered()) rows.add(row(AMBER,"area.remembered"));
+            else if (!r.open() && r.partial()) rows.add(row(AMBER,"partial"));
             if (r.refill() && r.steps().size()>1 && r.unplanned()>0) rows.add(row(AMBER,"area.before_refill"));
             if (AreaPlanner.keyReady() && (r.modeled()!=null || s.showDivider && r.suggestion()!=null)) {
                 var combination = mc.options.keyShift.getTranslatedKeyMessage().copy().append("+").append(key);

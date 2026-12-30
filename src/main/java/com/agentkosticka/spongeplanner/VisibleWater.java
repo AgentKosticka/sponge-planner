@@ -16,8 +16,11 @@ import net.minecraft.world.phys.Vec3;
 
 import java.util.HashMap;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 import java.util.function.Function;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
     private final ClientLevel level;
@@ -26,14 +29,19 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
     private final Map<BlockPos, SpongeSearch.Cell> cache = new HashMap<>();
 
     private final Map<BlockPos,Float> heights;
-    private final BiConsumer<BlockPos,BlockState> observer;
+    private final BiConsumer<BlockPos,WaterObservation> observer;
+    private final Map<BlockPos,WaterObservation> memory;
+    private final Consumer<BlockPos> frontier;
+    private final Map<BlockPos,WaterObservation> seen=new HashMap<>();
+    private final Set<BlockPos> remembered=new HashSet<>();
     VisibleWater(ClientLevel level, LocalPlayer player, Vec3 eye) { this(level,player,eye,false); }
     VisibleWater(ClientLevel level, LocalPlayer player, Vec3 eye, boolean collectHeights) {
-        this(level,player,eye,collectHeights,null);
+        this(level,player,eye,collectHeights,Map.of(),null,null);
     }
-    VisibleWater(ClientLevel level,LocalPlayer player,Vec3 eye,boolean collectHeights,BiConsumer<BlockPos,BlockState> observer) {
+    VisibleWater(ClientLevel level,LocalPlayer player,Vec3 eye,boolean collectHeights,Map<BlockPos,WaterObservation> memory,
+                 BiConsumer<BlockPos,WaterObservation> observer,Consumer<BlockPos> frontier) {
         this.heights = collectHeights ? new HashMap<>() : null;
-        this.observer=observer;
+        this.observer=observer; this.memory=memory; this.frontier=frontier;
         this.level = level;
         this.player = player;
         this.eye = eye;
@@ -42,22 +50,39 @@ final class VisibleWater implements Function<BlockPos, SpongeSearch.Cell> {
     @Override public SpongeSearch.Cell apply(BlockPos pos) {
         return cache.computeIfAbsent(pos, p -> {
             if (level.isOutsideBuildHeight(p)) return SpongeSearch.Cell.DRY;
-            if (!level.hasChunkAt(p) || !canSee(level, player, eye, p)) return SpongeSearch.Cell.UNKNOWN;
-            var state = level.getBlockState(p);
-            if(observer!=null) observer.accept(p,state);
-            var cell = classify(state);
-            if (heights != null && cell.absorbable()) heights.put(p,state.getFluidState().getOwnHeight());
-            return cell;
+            if(observer==null) {
+                if (!level.hasChunkAt(p) || !canSee(level,player,eye,p)) return SpongeSearch.Cell.UNKNOWN;
+                var state=level.getBlockState(p); var cell=classify(state);
+                if(heights!=null && cell.absorbable()) heights.put(p,state.getFluidState().getOwnHeight());
+                return cell;
+            }
+            WaterObservation o;
+            if(level.hasChunkAt(p) && canSee(level,player,eye,p)) o=record(p);
+            else {
+                o=memory.get(p);
+                if(o==null) { frontier.accept(p); return SpongeSearch.Cell.UNKNOWN; }
+                remembered.add(p); seen.putIfAbsent(p,o);
+            }
+            if(o.cell().absorbable()) heights.put(p,o.height());
+            return o.cell();
         });
     }
 
-    // A verified, direct ray to a support face also exposes that known block.
-    void observeSupport(BlockPos p) { if(observer!=null) observer.accept(p,level.getBlockState(p)); }
+    private WaterObservation record(BlockPos p) {
+        // A later support ray may not overwrite the state used for the first water sample.
+        var existing=seen.get(p); if(existing!=null)return existing;
+        var o=WaterObservation.seen(level,p,level.getBlockState(p)); seen.put(p,o); observer.accept(p,o); return o;
+    }
 
+    // Called only after a real support-face ray has exposed that block.
+    WaterObservation observeSupport(BlockPos p) { return record(p); }
+    WaterObservation observation(BlockPos p) { apply(p); return seen.get(p); }
+    boolean wasRemembered(BlockPos p) { return remembered.contains(p); }
+    Set<BlockPos> remembered() { return remembered; }
     Map<BlockPos,Float> heights() { return heights; }
 
     boolean dryPassage(BlockPos p) {
-        // Called only for a currently visible dry cell that used to be water in this area.
+        if(observer!=null) { var o=observation(p); return o!=null && o.passage(); }
         var state=level.getBlockState(p);
         if (!state.getFluidState().isEmpty()) return false;
         return state.isAir() || state.is(Blocks.SPONGE) || state.is(Blocks.WET_SPONGE)
