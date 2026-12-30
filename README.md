@@ -17,7 +17,7 @@ The survey follows connected visible water in loaded chunks. **Water area → Ma
 
 Each placement includes the time it takes water to settle and sources to regenerate. There is no timer for the next click. For deep pools, the planner compares temporary wall layouts and checks the sponge route through every section. Orange crosses appear automatically when it finds a useful layout. Fill them with solid blocks from the floor to the surface. The crosses disappear as you build. Once the walls are complete, hold a dry sponge and follow the yellow marker. Leave the walls and wet sponges in place until the pool is dry.
 
-The HUD shows the estimated sponge count with dividers and how much water remains. The search favors fewer sponges, breaking ties with fewer wall blocks. If no complete layout fits the search budget, a question mark means the sponge count is unknown. You can turn off **Show temporary dividers** under **Water area**.
+The HUD shows the estimated sponge count with dividers and how much water remains. The planner tries a route without walls first. When dividers are needed, it favors fewer wall blocks and uses sponge count to break ties. If no complete layout fits the search budget, a question mark means the sponge count is unknown. You can turn off **Show temporary dividers** under **Water area**.
 
 The planner compares sequences up to three placements ahead. It samples different depths, shoreline positions and nearby sites, accounting for absorption overlap, movement, water flow and source renewal. Each forecast covers up to 96 placements. If water remains, the planner can continue with another survey. The divider preview estimates the effect of closing a narrow section.
 

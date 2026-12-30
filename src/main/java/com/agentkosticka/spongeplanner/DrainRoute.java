@@ -163,7 +163,7 @@ final class DrainRoute {
             for(var start:starts.subList(0,Math.min(beforeWet<=160?10:3,starts.size()))) {
                 var path=new ArrayList<Evaluated>();
                 path.add(start);
-                double score=start.score;
+                double score=start.score-Math.min(60,cursor.distanceTo(start.step.spot.hit)*2);
                 var tail=start;
                 while(path.size()<3 && steps.size()+path.size()<MAX_STEPS && !budget.exhausted()
                         && !tail.state.pocketWater().isEmpty() && sources(tail.state)>0) {
@@ -171,13 +171,21 @@ final class DrainRoute {
                     Evaluated next=null;
                     for(var candidate:options) {
                         var e=evaluate(tail.state,candidate,data.renewal(),budget);
-                        if(e!=null && (next==null || e.score>next.score))next=e;
+                        if(e!=null){
+                            double travel=Math.min(60,tail.step.spot.hit.distanceTo(e.step.spot.hit)*2);
+                            if(next==null || e.score-travel>next.score)
+                                next=new Evaluated(e.step,e.state,e.partial,e.score-travel);
+                        }
                         if(budget.exhausted())break;
                     }
-                    if(next==null || next.score<=0)break;
+                    if(next==null)break;
                     path.add(next);score+=next.score;tail=next;
                 }
-                if(tail.state.pocketWater().isEmpty())score=1e7-path.size()*10000+start.step.durable+start.score*.01;
+                if(tail.state.pocketWater().isEmpty()){
+                    double distance=cursor.distanceTo(start.step.spot.hit);
+                    for(int i=1;i<path.size();i++)distance+=path.get(i-1).step.spot.hit.distanceTo(path.get(i).step.spot.hit);
+                    score=1e7-path.size()*10000-distance;
+                }
                 if(score>high){high=score;winning=path;}
                 if(tail.state.pocketWater().isEmpty() && path.size()==1)break;
             }
@@ -192,7 +200,7 @@ final class DrainRoute {
                 state=e.state;partial|=e.partial;refill|=step.refill();renewalRisk|=step.renewalRisk();
                 natural+=step.settling().size();
             }
-            if(preview!=null && !(walls && data.renewal() && refill) && steps.size()>=previewAt && !state.pocketWater().isEmpty()) {
+            if(preview!=null && !(walls && data.renewal() && initialWet.stream().anyMatch(p->initialWet.contains(p.above(2)))) && steps.size()>=previewAt && !state.pocketWater().isEmpty()) {
                 // Published steps can be played while the rest of the route is calculated.
                 var codes=dynamicCodes(initial);
                 var draw=heightMap(heights,codes);
@@ -208,10 +216,10 @@ final class DrainRoute {
         if(!state.pocketWater().isEmpty()&&(steps.size()>=MAX_STEPS||budget.exhausted())){limited=true;partition|=data.renewal()&&refill;}
         Divider suggestion=null;
         if(walls && split==null && initialSources>1 && !open && data.renewal()
-                && (partition || !state.pocketWater().isEmpty() || steps.size()>3)
+                && (!state.pocketWater().isEmpty() || steps.size()>initialWet.size()/24)
                 && initialWet.stream().anyMatch(p->initialWet.contains(p.above(2)))){
             var layout=DividerLayout.find(map,placements,data,eye);
-            if(layout!=null && (!state.pocketWater().isEmpty() || layout.route.size()<steps.size())){
+            if(layout!=null && (!state.pocketWater().isEmpty() || layout.route.size()*2<steps.size())){
                 suggestion=layout;
                 steps.clear();
                 state=initial;

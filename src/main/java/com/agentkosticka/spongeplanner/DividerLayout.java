@@ -10,6 +10,7 @@ import java.util.concurrent.CancellationException;
 final class DividerLayout {
     private static final Direction[] SIDES=Direction.values();
     private static final Drainage.Cell SOLID=new Drainage.Cell(false,false,0,true,0);
+    private record Cuts(Set<Integer> x,Set<Integer> z,int cost) {}
     private record Layout(Set<BlockPos> wall,List<BlockPos> sites) {}
     private record Shape(Set<BlockPos> water,Set<BlockPos> targets) {}
     private final Map<BlockPos,DrainRoute.Spot> spots=new HashMap<>();
@@ -60,8 +61,17 @@ final class DividerLayout {
         var xs=cuts(water.stream().mapToInt(BlockPos::getX).summaryStatistics());
         var zs=cuts(water.stream().mapToInt(BlockPos::getZ).summaryStatistics());
         var layouts=new ArrayList<Layout>();
+        var grids=new ArrayList<Cuts>();
         for(var x:xs)for(var z:zs){
+            int cost=0;
+            for(var p:water)if(x.contains(p.getX())||z.contains(p.getZ()))cost++;
+            if(cost>0 && cost*2<=water.size())grids.add(new Cuts(x,z,cost));
+        }
+        grids.sort(Comparator.comparingInt(Cuts::cost));
+        for(var grid:grids){
             check();
+            var x=grid.x;var z=grid.z;
+            if(!layouts.isEmpty() && grid.cost>layouts.getFirst().wall.size())break;
             if(budget.exhausted() || x.isEmpty()&&z.isEmpty())continue;
             var wall=new HashSet<BlockPos>();
             for(var p:water)if(x.contains(p.getX())||z.contains(p.getZ()))wall.add(p);
@@ -83,7 +93,7 @@ final class DividerLayout {
             var routes=new ArrayList<List<BlockPos>>();
             int total=0;
             for(var part:sections){
-                if(budget.exhausted() || part.size()>512)break;
+                if(budget.exhausted() || part.size()>1152)break;
                 var route=section(part,wall);
                 total+=route.size();
                 if(route.isEmpty() || total>DrainRoute.MAX_STEPS)break;
@@ -99,7 +109,7 @@ final class DividerLayout {
             layouts.add(new Layout(wall,ordered));
         }
         if(Boolean.getBoolean("sponge.traceRoute"))System.out.println("GRID alternatives="+layouts.size()+" candidates="+spots.size()+" work="+budget.work);
-        layouts.sort(Comparator.comparingInt((Layout l)->l.sites.size()).thenComparingInt(l->l.wall.size()));
+        layouts.sort(Comparator.comparingInt((Layout l)->l.wall.size()).thenComparingInt(l->l.sites.size()));
         for(var layout:layouts){
             check();
             var wet=new HashSet<>(water);wet.removeAll(layout.wall);
@@ -132,11 +142,26 @@ final class DividerLayout {
         var key=new Shape(water,targets);
         // Translation is a search shortcut. Every chosen site is checked again
         // against the real terrain, fluid levels and neighbouring sections.
-        var local=cache.computeIfAbsent(key,this::solve);
+        var local=cache.computeIfAbsent(key,shape->{
+            var plan=solve(shape,10);
+            if(!plan.isEmpty() && shape.water.size()>=650 && !budget.exhausted()){
+                var alternate=solve(shape,36);
+                if(!alternate.isEmpty() && (plan.isEmpty() || alternate.size()<plan.size()))plan=alternate;
+            }
+            return plan;
+        });
         return local.stream().map(base::offset).toList();
     }
 
-    private List<BlockPos> solve(Shape shape){
+    private static double travel(List<BlockPos> path,BlockPos next){
+        return path.isEmpty()?0:Math.sqrt(path.getLast().distSqr(next))*2;
+    }
+
+    private static double quality(DrainRoute.Evaluated e){
+        return e.state().pocketWater().isEmpty()?1e6:e.step().durable()*2+e.step().sources()+e.step().spot().pos().getY()*3;
+    }
+
+    private List<BlockPos> solve(Shape shape,int samples){
         var cells=new HashMap<BlockPos,Drainage.Cell>();
         var source=new Drainage.Cell(true,false,8,false,63);
         var air=new Drainage.Cell(false,false,0,false,63);
@@ -146,7 +171,7 @@ final class DividerLayout {
         }
         var state=WaterSettlement.initial(new Drainage.Data(cells,data.renewal()),shape.water,Set.of());
         var result=new ArrayList<BlockPos>();
-        while(!state.pocketWater().isEmpty() && result.size()<12 && !budget.exhausted()){
+        while(!state.pocketWater().isEmpty() && result.size()<32 && !budget.exhausted()){
             check();
             var wet=state.pocketWater();
             var xx=wet.stream().mapToInt(BlockPos::getX).summaryStatistics();
@@ -158,16 +183,13 @@ final class DividerLayout {
                             .thenComparingLong(BlockPos::asLong)).toList();
             var sample=new LinkedHashSet<BlockPos>();var levels=new HashSet<Integer>();
             for(var p:sites)if(levels.add(p.getY()))sample.add(p);
-            for(int i=0;i<sites.size();i+=Math.max(1,sites.size()/10))sample.add(sites.get(i));
+            for(int i=0;i<sites.size();i+=Math.max(1,sites.size()/samples))sample.add(sites.get(i));
             DrainRoute.Evaluated best=null;
             for(var p:sample){
                 if(budget.exhausted())break;
                 var candidate=DrainRoute.simulate(state,new DrainRoute.Spot(p,p,false),data.renewal(),budget);
                 if(candidate==null)continue;
-                // Avoid routes whose next sponge depends on the order of
-                // competing streams. Prefer a stable source layer below it.
-                if(candidate.state().water().values().stream().anyMatch(code->code!=8))continue;
-                if(best==null || candidate.step().durable()>best.step().durable())best=candidate;
+                if(best==null || quality(candidate)-travel(result,p)>quality(best)-travel(result,best.step().spot().pos()))best=candidate;
                 if(best.state().pocketWater().isEmpty())break;
             }
             if(best==null)return List.of();
